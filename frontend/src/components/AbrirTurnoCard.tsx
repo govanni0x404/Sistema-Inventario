@@ -16,13 +16,18 @@ import { fechaCompleta, hoyStr } from "@/lib/fechas";
 import { money } from "@/lib/format";
 import { useNegocio } from "@/context/NegocioContext";
 
-export default function AbrirTurnoCard({ onAbierto }: { onAbierto: (turno: TurnoCaja) => void }) {
+const FONDO_MAXIMO = 10_000_000;
+
+export default function AbrirTurnoCard({ onAbierto }: {
+  onAbierto: (turno: TurnoCaja) => void;
+}) {
   const { negocio } = useNegocio();
   const [opciones, setOpciones] = useState<{ cajas: Caja[]; tipos: TipoTurno[] } | "error" | null>(null);
   const [intento, setIntento] = useState(0);
   const [cajaId, setCajaId] = useState("");
   const [tipoTurnoId, setTipoTurnoId] = useState("");
-  const [montoInicial, setMontoInicial] = useState("");
+  const [montoInicial, setMontoInicial] = useState<string | null>(null);
+  const [errorFondo, setErrorFondo] = useState("");
   const [abriendo, setAbriendo] = useState(false);
   const [fecha, setFecha] = useState(hoyStr);
 
@@ -47,10 +52,16 @@ export default function AbrirTurnoCard({ onAbierto }: { onAbierto: (turno: Turno
 
   const cajas = opciones && opciones !== "error" ? opciones.cajas : [];
   const tipos = opciones && opciones !== "error" ? opciones.tipos : [];
-  const caja = cajaId ? cajas.find((item) => item.id === cajaId) : cajas[0];
-  const tipo = tipos.some((item) => item.id === tipoTurnoId) ? tipoTurnoId : "";
+  const caja = cajas.find((item) => item.id === cajaId) ?? cajas[0];
   const turnoAbierto = caja?.turnoAbierto;
-  const continuar = Boolean(turnoAbierto);
+  const tipo = tipos.some((item) => item.id === tipoTurnoId) ? tipoTurnoId : turnoAbierto?.tipoTurnoId ?? "";
+  const tipoInactivo = turnoAbierto && !tipos.some((item) => item.id === turnoAbierto.tipoTurnoId);
+  const fondo = montoInicial ?? (turnoAbierto ? String(turnoAbierto.montoInicial) : "");
+  const monto = Number(fondo);
+  const fondoValido = !errorFondo && fondo !== "" && (
+    monto === turnoAbierto?.montoInicial || (Number.isInteger(monto) && monto >= 0 && monto <= FONDO_MAXIMO)
+  );
+  const hayCambios = turnoAbierto && (tipo !== turnoAbierto.tipoTurnoId || monto !== turnoAbierto.montoInicial);
   const datosEmpresa = [
     { etiqueta: "RUT", valor: negocio.rut?.trim() || "Sin registrar" },
     { etiqueta: "Giro", valor: negocio.giro },
@@ -59,26 +70,59 @@ export default function AbrirTurnoCard({ onAbierto }: { onAbierto: (turno: Turno
     { etiqueta: "Correo", valor: negocio.email },
   ].filter(({ valor }) => valor?.trim());
 
+  function limpiarCampos() {
+    setTipoTurnoId("");
+    setMontoInicial(null);
+    setErrorFondo("");
+  }
+
+  function cambiarFondo(valor: string) {
+    if (!/^\d*$/.test(valor)) {
+      setErrorFondo("Ingresa el monto en pesos enteros, sin puntos ni comas.");
+      return;
+    }
+    if (Number(valor) > FONDO_MAXIMO) {
+      setErrorFondo(`El fondo no puede superar ${money(FONDO_MAXIMO)}.`);
+      return;
+    }
+    setErrorFondo("");
+    setMontoInicial(valor.replace(/^0+(?=\d)/, ""));
+  }
+
+  function recargarOpciones() {
+    limpiarCampos();
+    setOpciones(null);
+    setIntento((n) => n + 1);
+  }
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!caja || abriendo || (!continuar && (!tipo || !montoInicial))) return;
+    if (!caja || abriendo || !tipo || !fondoValido) return;
     setAbriendo(true);
     try {
-      const turno = continuar ? await turnosApi.actual(caja.id) : await turnosApi.abrir({
-        cajaId: caja.id,
-        tipoTurnoId: tipo,
-        montoInicial: Math.round(Number(montoInicial)),
-      });
-      if (!turno) {
-        toast.info("El turno se cerró. Selecciona un turno para volver a abrir esta caja.");
-        setIntento((n) => n + 1);
+      const datos = { tipoTurnoId: tipo, montoInicial: monto };
+      let turno: TurnoCaja | null;
+      if (!turnoAbierto) {
+        turno = await turnosApi.abrir({ cajaId: caja.id, ...datos });
+        toast.success("Caja abierta");
+      } else if (hayCambios) {
+        turno = await turnosApi.editar(turnoAbierto.id, {
+          ...datos,
+          anterior: { tipoTurnoId: turnoAbierto.tipoTurnoId, montoInicial: turnoAbierto.montoInicial },
+        });
+        toast.success("Turno actualizado");
+      } else {
+        turno = await turnosApi.actual(caja.id);
+      }
+      if (!turno || (turnoAbierto && turno.id !== turnoAbierto.id)) {
+        toast.info("El turno de esta caja cambió. Revisa las opciones actualizadas.");
+        recargarOpciones();
         return;
       }
-      if (!continuar) toast.success("Caja abierta");
       onAbierto(turno);
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : "No se pudo abrir el turno");
-      if (e instanceof ApiError && [404, 409].includes(e.status)) setIntento((n) => n + 1);
+      toast.error(e instanceof ApiError ? e.message : "No se pudo guardar el turno");
+      if (e instanceof ApiError && [404, 409].includes(e.status)) recargarOpciones();
     } finally {
       setAbriendo(false);
     }
@@ -120,7 +164,7 @@ export default function AbrirTurnoCard({ onAbierto }: { onAbierto: (turno: Turno
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="min-w-0 space-y-2">
                 <Label htmlFor="apertura-caja-registro" className="text-base">Caja</Label>
-                <Select value={caja?.id ?? ""} onValueChange={(id) => { setCajaId(id); setMontoInicial(""); }} disabled={abriendo || !cajas.length}>
+                <Select value={caja?.id ?? ""} onValueChange={(id) => { setCajaId(id); limpiarCampos(); }} disabled={abriendo || !cajas.length}>
                   <SelectTrigger id="apertura-caja-registro" className="w-full px-4 text-lg font-semibold data-[size=default]:h-15">
                     <SelectValue placeholder="Selecciona una caja" />
                   </SelectTrigger>
@@ -133,11 +177,12 @@ export default function AbrirTurnoCard({ onAbierto }: { onAbierto: (turno: Turno
               </div>
               <div className="min-w-0 space-y-2">
                 <Label htmlFor="apertura-tipo-turno" className="text-base">Tipo de turno</Label>
-                <Select value={continuar ? "" : tipo} onValueChange={setTipoTurnoId} disabled={abriendo || continuar || !tipos.length}>
+                <Select value={tipo} onValueChange={setTipoTurnoId} disabled={abriendo || !caja || !tipos.length}>
                   <SelectTrigger id="apertura-tipo-turno" className="w-full px-4 text-lg font-semibold data-[size=default]:h-15">
-                    <SelectValue placeholder={turnoAbierto?.nombre ?? "Selecciona un turno"} />
+                    <SelectValue placeholder="Selecciona un turno" />
                   </SelectTrigger>
                   <SelectContent>
+                    {tipoInactivo && <SelectItem value={turnoAbierto.tipoTurnoId} disabled>{turnoAbierto.nombre} · Inactivo</SelectItem>}
                     {tipos.map((t) => <SelectItem key={t.id} value={t.id}>{t.nombre}</SelectItem>)}
                   </SelectContent>
                 </Select>
@@ -147,32 +192,31 @@ export default function AbrirTurnoCard({ onAbierto }: { onAbierto: (turno: Turno
               <div className="flex items-center gap-3">
                 <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary" aria-hidden="true"><Banknote size={20} /></span>
                 <div>
-                  {turnoAbierto
-                    ? <p className="text-base font-semibold">Fondo inicial del turno</p>
-                    : <Label htmlFor="apertura-fondo" className="text-base">Fondo fijo de apertura</Label>}
-                  <p id="apertura-fondo-ayuda" className="mt-1 text-sm text-muted-foreground">{turnoAbierto ? "Registrado al abrir la caja" : "Ingresa el efectivo con el que partes."}</p>
+                  <Label htmlFor="apertura-fondo" className="text-base">Fondo inicial del turno</Label>
+                  <p id="apertura-fondo-ayuda" className="mt-1 text-sm text-muted-foreground">{turnoAbierto ? "Si corriges el fondo, el arqueo usará el nuevo monto." : "Ingresa el efectivo con el que partes."}</p>
                 </div>
               </div>
-              {turnoAbierto ? (
-                <p className="font-display text-2xl font-bold tabular-nums sm:text-right">{money(turnoAbierto.montoInicial)}</p>
-              ) : (
+              <div className="space-y-1.5">
                 <div className="relative">
                   <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-4 flex items-center text-lg text-muted-foreground">$</span>
-                  <Input id="apertura-fondo" aria-describedby="apertura-fondo-ayuda" type="number" min="0" max="99999999"
-                    step="1" inputMode="numeric" placeholder="0" className="h-14 pl-9 text-lg font-semibold tabular-nums md:text-lg"
-                    value={montoInicial} onChange={(e) => setMontoInicial(e.target.value)} required disabled={!caja || abriendo} />
+                  <Input id="apertura-fondo" aria-describedby="apertura-fondo-ayuda apertura-fondo-limite" aria-invalid={!!errorFondo}
+                    type="text" inputMode="numeric" placeholder="0" className="h-14 pl-9 text-lg font-semibold tabular-nums md:text-lg"
+                    value={fondo} onChange={(e) => cambiarFondo(e.target.value)} required disabled={!caja || abriendo} />
                 </div>
-              )}
+                <p id="apertura-fondo-limite" aria-live="polite" className={errorFondo ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
+                  {errorFondo || `Máximo ${money(FONDO_MAXIMO)}`}
+                </p>
+              </div>
             </div>
             {!opciones && <p role="status" className="text-sm text-muted-foreground">Cargando cajas y turnos…</p>}
             {opciones === "error" && (
-              <p role="alert" className="text-sm text-destructive">No se pudieron cargar las opciones. <button type="button" className="underline" onClick={() => { setOpciones(null); setIntento((n) => n + 1); }}>Reintentar</button></p>
+              <p role="alert" className="text-sm text-destructive">No se pudieron cargar las opciones. <button type="button" className="underline" onClick={recargarOpciones}>Reintentar</button></p>
             )}
-            {opciones && opciones !== "error" && caja && !continuar && !tipos.length && (
+            {opciones && opciones !== "error" && caja && !turnoAbierto && !tipos.length && (
               <p className="text-sm text-muted-foreground">Pídele a un administrador que configure un tipo de turno en Mantención → Turnos.</p>
             )}
-            <Button type="submit" disabled={abriendo || !caja || (!continuar && (!tipo || !montoInicial))} className="h-12 w-full text-base font-semibold">
-              {abriendo ? "Un momento…" : continuar ? "Continuar turno" : "Abrir caja"}
+            <Button type="submit" disabled={abriendo || !caja || !tipo || !fondoValido} className="h-12 w-full text-base font-semibold">
+              {abriendo ? "Un momento…" : hayCambios ? "Guardar y continuar" : turnoAbierto ? "Continuar turno" : "Abrir caja"}
               {!abriendo && <ArrowRight size={16} aria-hidden="true" />}
             </Button>
           </form>

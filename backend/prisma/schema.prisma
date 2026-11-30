@@ -217,9 +217,11 @@ model Cliente {
   telefono       String?
   email          String?
   direccion      String?
+  limiteCredito  Decimal @default(0) @db.Decimal(10, 2)
   creadoEn       DateTime        @default(now())
   ventas         Venta[]
   ventasEnEspera VentaEnEspera[]
+  cobrosCredito  CobroCredito[]
   cotizaciones   Cotizacion[]
 
   @@map("clientes")
@@ -434,8 +436,10 @@ model Venta {
   total       Decimal           @db.Decimal(10, 2)
   tipoDocumento String          @default("interno")
   esCortesia    Boolean         @default(false)
+  esFiado       Boolean         @default(false)
   motivoCortesia String?
   pagos       VentaPago[]
+  cobroCreditoItem CobroCreditoItem?
   items       VentaItem[]
   usuarioId   String?
   usuario     Usuario?          @relation(fields: [usuarioId], references: [id])
@@ -468,6 +472,32 @@ model VentaPago {
 
   @@unique([ventaId, metodoPago])
   @@map("venta_pagos")
+}
+
+model CobroCredito {
+  id          String    @id
+  clienteId   String
+  cliente     Cliente   @relation(fields: [clienteId], references: [id], onDelete: Restrict)
+  turnoCajaId String
+  turnoCaja   TurnoCaja @relation(fields: [turnoCajaId], references: [id], onDelete: Restrict)
+  usuarioId   String?
+  usuario     Usuario?  @relation(fields: [usuarioId], references: [id], onDelete: SetNull)
+  metodoPago  String
+  fecha       DateTime  @default(now())
+  items       CobroCreditoItem[]
+
+  @@map("cobros_credito")
+}
+
+model CobroCreditoItem {
+  ventaId String @id
+  venta   Venta  @relation(fields: [ventaId], references: [id], onDelete: Restrict)
+  cobroId String
+  cobro   CobroCredito @relation(fields: [cobroId], references: [id], onDelete: Cascade)
+  monto   Decimal @db.Decimal(10, 2)
+
+  @@index([cobroId])
+  @@map("cobro_credito_items")
 }
 
 model TipoTurno {
@@ -509,6 +539,7 @@ model TurnoCaja {
   ventas            Venta[]
   movimientosCaja   MovimientoCaja[]
   devoluciones      Devolucion[]
+  cobrosCredito     CobroCredito[]
 
   @@index([fechaCierre])
   @@index([cajaId, fechaCierre])
@@ -569,6 +600,7 @@ model Devolucion {
   usuario   Usuario?         @relation(fields: [usuarioId], references: [id])
   fecha     DateTime         @default(now())
   items     DevolucionItem[]
+  reembolsos ReembolsoDevolucion[]
   // Turno abierto al momento de devolver y cómo se reembolsó: un reembolso en "efectivo"
   // sale de la caja de ese turno y se resta en su arqueo. null en cortesías (no hay reembolso).
   turnoCajaId     String?
@@ -583,6 +615,16 @@ model Devolucion {
   @@index([turnoCajaId])
   @@index([fecha])
   @@map("devoluciones")
+}
+
+model ReembolsoDevolucion {
+  devolucionId String
+  devolucion Devolucion @relation(fields: [devolucionId], references: [id], onDelete: Cascade)
+  metodoPago String
+  monto Decimal @db.Decimal(10, 2)
+
+  @@id([devolucionId, metodoPago])
+  @@map("reembolsos_devolucion")
 }
 
 model DevolucionItem {
@@ -612,6 +654,7 @@ model Usuario {
   tokenVersion     Int               @default(0)
   creadoEn         DateTime          @default(now())
   ventas           Venta[]
+  cobrosCredito    CobroCredito[]
   historialPrecios HistorialPrecio[]
   movimientosStock MovimientoStock[]
   devoluciones     Devolucion[]
@@ -697,7 +740,7 @@ model Negocio {
   venderSinStock Boolean @default(false)
   agruparProductosCaja Boolean @default(true)
   documentoVentaDefecto String @default("interno")
-  descuentoMaximoCaja Int @default(100)
+  descuentoMaximoCaja Int @default(70)
   actualizadoEn DateTime @updatedAt
 
   @@map("negocio")

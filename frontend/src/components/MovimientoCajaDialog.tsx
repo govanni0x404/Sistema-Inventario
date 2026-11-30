@@ -19,23 +19,31 @@ export default function MovimientoCajaDialog({ turnoCajaId, tipoInicial, onClose
   onClose: () => void;
 }) {
   const [movimientos, setMovimientos] = useState<MovimientoCaja[] | "error" | null>(null);
+  const [saldo, setSaldo] = useState<number | "error" | null>(null);
   const [recarga, setRecarga] = useState(0);
   const [tipo, setTipo] = useState(tipoInicial);
   const [monto, setMonto] = useState("");
   const [motivo, setMotivo] = useState("");
   const [guardando, setGuardando] = useState(false);
+  const importe = Number(monto);
+  const superaSaldo = tipo === "retiro" && typeof saldo === "number" && importe > saldo;
+  const puedeRegistrar = Number.isSafeInteger(importe) && importe > 0 && importe <= 99_999_999
+    && (tipo === "ingreso" || (typeof saldo === "number" && !superaSaldo)) && !!motivo.trim();
 
   useEffect(() => {
     let vigente = true;
     movimientosCajaApi.listarActual(turnoCajaId)
       .then((items) => { if (vigente) setMovimientos(items); })
       .catch(() => { if (vigente) setMovimientos("error"); });
+    movimientosCajaApi.saldo(turnoCajaId)
+      .then(({ disponible }) => { if (vigente) setSaldo(disponible); })
+      .catch(() => { if (vigente) setSaldo("error"); });
     return () => { vigente = false; };
   }, [turnoCajaId, recarga]);
 
   const registrar = async (e: FormEvent) => {
     e.preventDefault();
-    if (!motivo.trim() || !Number(monto)) return;
+    if (!puedeRegistrar || guardando) return;
     setGuardando(true);
     try {
       await movimientosCajaApi.crear({ turnoCajaId, tipo, monto: Number(monto), motivo: motivo.trim() });
@@ -45,6 +53,7 @@ export default function MovimientoCajaDialog({ turnoCajaId, tipoInicial, onClose
       setRecarga((n) => n + 1);
     } catch (e) {
       toast.error(e instanceof ApiError ? e.message : "No se pudo registrar el movimiento");
+      if (e instanceof ApiError && e.status === 409) setRecarga((n) => n + 1);
     } finally {
       setGuardando(false);
     }
@@ -90,7 +99,15 @@ export default function MovimientoCajaDialog({ turnoCajaId, tipoInicial, onClose
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="movimiento-caja-monto">Monto</Label>
-            <Input id="movimiento-caja-monto" value={monto} onChange={(e) => setMonto(e.target.value.replace(/[^0-9]/g, ""))} inputMode="numeric" placeholder="0" />
+            <Input id="movimiento-caja-monto" value={monto} onChange={(e) => { if (/^\d*$/.test(e.target.value)) setMonto(e.target.value); }}
+              inputMode="numeric" placeholder="0" aria-invalid={superaSaldo || importe > 99_999_999} aria-describedby="movimiento-caja-saldo" />
+            <p id="movimiento-caja-saldo" className="text-xs text-muted-foreground">
+              {typeof saldo === "number" ? `Efectivo disponible: ${money(saldo)}` : saldo === null ? "Consultando el efectivo disponible…" : <>
+                No se pudo consultar el efectivo. <button type="button" className="underline" onClick={() => setRecarga((n) => n + 1)}>Reintentar</button>
+              </>}
+            </p>
+            {superaSaldo && <p role="alert" className="text-xs text-destructive">El retiro supera el efectivo disponible.</p>}
+            {!superaSaldo && importe > 99_999_999 && <p role="alert" className="text-xs text-destructive">Ingresa un monto de hasta $99.999.999.</p>}
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="movimiento-caja-motivo">Motivo</Label>
@@ -101,7 +118,7 @@ export default function MovimientoCajaDialog({ turnoCajaId, tipoInicial, onClose
               placeholder={tipo === "retiro" ? "Ej. Pago a proveedor" : "Ej. Sencillo para cambio"}
             />
           </div>
-          <Button type="submit" className="w-full" disabled={guardando || !motivo.trim() || !Number(monto)}>
+          <Button type="submit" className="w-full" disabled={guardando || !puedeRegistrar}>
             {guardando ? "Guardando..." : `Registrar ${tipo}`}
           </Button>
         </form>

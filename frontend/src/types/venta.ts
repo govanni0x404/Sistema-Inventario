@@ -33,6 +33,7 @@ export interface Devolucion {
   motivo: string | null;
   total: number;
   metodoReembolso?: MetodoPago | null;
+  reembolsos?: { metodoPago: MetodoPago; monto: number }[];
   turnoCajaId?: string | null;
   fecha: string;
   usuario?: { id: string; nombre: string } | null;
@@ -50,6 +51,8 @@ export interface Venta {
   total: number;
   tipoDocumento: DocumentoVenta;
   esCortesia: boolean;
+  esFiado?: boolean;
+  pagoCredito?: { monto: number; metodoPago: MetodoPago };
   motivoCortesia: string | null;
   pagos: VentaPago[];
   items: VentaItem[];
@@ -67,6 +70,7 @@ export type VentaInput = {
   tipoDocumento?: DocumentoVenta;
   pagos?: { metodoPago: MetodoPago; monto: number }[];
   esCortesia?: boolean;
+  esFiado?: boolean;
   motivoCortesia?: string | null;
   descuento?: number;
   items: { productoId: string; cantidad: number; descuento?: number }[];

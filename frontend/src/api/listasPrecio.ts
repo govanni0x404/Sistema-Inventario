@@ -4,6 +4,8 @@ import type { HistorialPrecioLista, ListaPrecio, ListaPrecioInput, ListaPrecioUp
 export const listasPrecioApi = {
   listar: (activo?: boolean) => api.get<ListaPrecio[]>(`/listas-precio${activo !== undefined ? `?activo=${activo}` : ""}`),
   crear: (data: ListaPrecioInput) => api.post<ListaPrecio>("/listas-precio", data),
+  copiarPrecios: (destinoId: string, data: { origenId: string | null; productoIds?: string[] }) =>
+    api.post<{ total: number; cambios: number }>(`/listas-precio/${destinoId}/copiar-precios`, data),
   actualizar: (id: string, data: ListaPrecioUpdateInput) => api.put<ListaPrecio>(`/listas-precio/${id}`, data),
   eliminar: (id: string) => api.delete<(ListaPrecio & { _desactivado: true }) | undefined>(`/listas-precio/${id}`),
   precios: (id: string) => api.get<PrecioLista[]>(`/listas-precio/${id}/precios`),

@@ -176,7 +176,7 @@ export default function HistorialPage() {
         Cliente: nombreCliente(v),
         Turno: v.turnoCaja?.tipoTurno.nombre ?? "",
         Caja: v.turnoCaja?.caja.nombre ?? "",
-        "Método de pago": v.esCortesia ? `Cortesía (${v.motivoCortesia ?? ""})` : v.pagos.map((p) => ETIQUETAS_PAGO[p.metodoPago] ?? p.metodoPago).join(" + "),
+        "Método de pago": v.esCortesia ? `Cortesía (${v.motivoCortesia ?? ""})` : v.esFiado ? "Crédito de cliente" : v.pagos.map((p) => ETIQUETAS_PAGO[p.metodoPago] ?? p.metodoPago).join(" + "),
         Subtotal: v.subtotal,
         Descuento: v.descuento,
         Total: v.total,
@@ -266,6 +266,7 @@ export default function HistorialPage() {
             <SelectItem value={TODOS}>Todos los tipos</SelectItem>
             <SelectItem value="cobrada">Ventas cobradas</SelectItem>
             <SelectItem value="cortesia">Cortesías</SelectItem>
+            <SelectItem value="fiado">Ventas a crédito</SelectItem>
             <SelectItem value="con-devolucion">Con devolución</SelectItem>
           </SelectContent>
         </Select>
@@ -356,6 +357,8 @@ export default function HistorialPage() {
                   <TableCell>
                     {v.esCortesia ? (
                       <Badge variant="warning">Cortesía</Badge>
+                    ) : v.esFiado ? (
+                      <Badge variant="secondary">Crédito de cliente</Badge>
                     ) : (
                       <div className="flex flex-wrap gap-1">
                         {v.pagos.map((p) => (

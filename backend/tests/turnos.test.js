@@ -41,6 +41,61 @@ describe("Turnos de caja", () => {
     expect(res.status).toBe(409);
   });
 
+  test("limita a diez millones el fondo al abrir o corregir un turno", async () => {
+    const auth = { Authorization: `Bearer ${cajero.token}` };
+    const tipoTurnoId = tipoTurno.id;
+    const montoInicial = 10_000_000;
+    await request(app).post("/api/turnos").set(auth).send({ tipoTurnoId, montoInicial: montoInicial + 1 }).expect(400);
+    const { body: turno } = await request(app).post("/api/turnos").set(auth)
+      .send({ tipoTurnoId, montoInicial }).expect(201);
+    expect(turno.montoInicial).toBe(montoInicial);
+
+    const url = `/api/turnos/${turno.id}`;
+    await request(app).put(url).set(auth).send({
+      tipoTurnoId, montoInicial: montoInicial + 1, anterior: { tipoTurnoId, montoInicial },
+    }).expect(400);
+    const { body: actual } = await request(app).get(url).set(auth).expect(200);
+    expect(actual.montoInicial).toBe(montoInicial);
+  });
+
+  test("corrige el tipo y fondo de un turno abierto, deja auditoría y usa el fondo nuevo en el cierre", async () => {
+    const auth = { Authorization: `Bearer ${cajero.token}` };
+    const otroCajero = await crearUsuario({ rol: "cajero" });
+    await prisma.rolPermiso.create({ data: { rolId: otroCajero.usuario.rolId, seccion: "turnos", permitido: false } });
+    const tarde = await crearTipoTurno("Tarde");
+    const anterior = { tipoTurnoId: tipoTurno.id, montoInicial: 10_000 };
+    const { body: turno } = await request(app).post("/api/turnos").set(auth).send(anterior).expect(201);
+    const url = `/api/turnos/${turno.id}`;
+    const cambios = { tipoTurnoId: tarde.id, montoInicial: 0, anterior };
+    await request(app).put(url).set("Authorization", `Bearer ${otroCajero.token}`).send(cambios).expect(403);
+    await request(app).put(url).set(auth).send({ ...cambios, montoInicial: -1 }).expect(400);
+    await prisma.tipoTurno.update({ where: { id: tarde.id }, data: { activo: false } });
+    await request(app).put(url).set(auth).send(cambios).expect(404);
+    await prisma.tipoTurno.update({ where: { id: tarde.id }, data: { activo: true } });
+
+    const producto = await crearProducto({ stock: 2, precioVenta: 100 });
+    await request(app).post("/api/ventas").set(auth).send({
+      turnoCajaId: turno.id,
+      pagos: [{ metodoPago: "efectivo", monto: 100 }],
+      items: [{ productoId: producto.id, cantidad: 1 }],
+    }).expect(201);
+
+    const { body: editado } = await request(app).put(url).set(auth).send(cambios).expect(200);
+    expect(editado).toMatchObject({ id: turno.id, tipoTurnoId: tarde.id, montoInicial: 0, fechaApertura: turno.fechaApertura });
+    await request(app).put(url).set(auth).send(cambios).expect(200);
+    await request(app).put(url).set(auth).send({ ...cambios, montoInicial: 1000 }).expect(409);
+    const auditoria = await prisma.registroAuditoria.findMany({ where: { accion: "turno_caja_editado" } });
+    expect(auditoria).toMatchObject([{
+      usuarioId: cajero.usuario.id,
+      valorAnterior: `${tipoTurno.nombre} · Fondo inicial: 10000 CLP`,
+      valorNuevo: `${tarde.nombre} · Fondo inicial: 0 CLP`,
+    }]);
+
+    const { body: cerrado } = await request(app).post(`${url}/cerrar`).set(auth).send({ montoContado: 100 }).expect(200);
+    expect(cerrado).toMatchObject({ montoEsperado: 100, diferencia: 0, tipoTurnoId: tarde.id });
+    await request(app).put(url).set(auth).send(cambios).expect(409);
+  });
+
   test("cada turno conserva el fondo ingresado al abrir su caja y su propio arqueo", async () => {
     const admin = await crearUsuario({ rol: "admin" });
     const adminAuth = { Authorization: `Bearer ${admin.token}` };
@@ -83,7 +138,7 @@ describe("Turnos de caja", () => {
       .send({ nombre: secundaria.nombre, activa: true }).expect(200);
     const { body: cajas } = await request(app).get("/api/cajas").set(auth).expect(200);
     expect(cajas.find((caja) => caja.id === secundaria.id)).toMatchObject({
-      turnoAbierto: { id: turno2.id, nombre: tipoTurno.nombre, montoInicial: 3000 },
+      turnoAbierto: { id: turno2.id, tipoTurnoId: tipoTurno.id, nombre: tipoTurno.nombre, montoInicial: 3000 },
     });
     for (const [turno, montoContado] of [[turno1, 950], [turno2, 3080]]) {
       const { body } = await request(app).post(`/api/turnos/${turno.id}/cerrar`).set(auth).send({ montoContado }).expect(200);

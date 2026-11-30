@@ -2,7 +2,7 @@ const { z } = require("zod");
 const prisma = require("../lib/prisma");
 const HttpError = require("../lib/HttpError");
 const { tienePermiso } = require("../lib/permisos");
-const { aCentavos, subtotalLineaCentavos } = require("../lib/dinero");
+const { aCentavos, montoEnPesos, subtotalLineaCentavos } = require("../lib/dinero");
 
 // Compras recientes que se muestran en la ficha del cliente.
 const LIMITE_VENTAS_CLIENTE = 50;
@@ -12,9 +12,12 @@ const clienteSchema = z.object({
   telefono: z.string().trim().optional().nullable(),
   email: z.string().trim().email("Correo inválido").optional().nullable().or(z.literal("")),
   direccion: z.string().trim().optional().nullable(),
+  limiteCredito: montoEnPesos.optional(),
 });
 
 const clienteUpdateSchema = clienteSchema.partial();
+
+const serializar = (cliente) => ({ ...cliente, limiteCredito: Number(cliente.limiteCredito) });
 
 // GET /api/clientes?q=
 async function listar(req, res) {
@@ -24,7 +27,7 @@ async function listar(req, res) {
     : undefined;
 
   const clientes = await prisma.cliente.findMany({ where, orderBy: { nombre: "asc" } });
-  res.json(clientes);
+  res.json(clientes.map(serializar));
 }
 
 // GET /api/clientes/:id  (incluye las últimas compras solo si el rol tiene "historial":
@@ -46,7 +49,7 @@ async function obtener(req, res) {
   if (!cliente) throw new HttpError(404, "Cliente no encontrado");
 
   res.json({
-    ...cliente,
+    ...serializar(cliente),
     ventas: (cliente.ventas ?? []).map(({ claveIdempotencia, huellaSolicitud, ...v }) => ({
       ...v,
       total: Number(v.total),
@@ -68,7 +71,7 @@ async function crear(req, res) {
     return res.status(400).json({ error: "Datos inválidos", detalles: parsed.error.flatten() });
   }
   const cliente = await prisma.cliente.create({ data: { ...parsed.data, email: parsed.data.email || null } });
-  res.status(201).json(cliente);
+  res.status(201).json(serializar(cliente));
 }
 
 // PUT /api/clientes/:id
@@ -85,7 +88,7 @@ async function actualizar(req, res) {
   if (data.email === "") data.email = null;
 
   const actualizado = await prisma.cliente.update({ where: { id: req.params.id }, data });
-  res.json(actualizado);
+  res.json(serializar(actualizado));
 }
 
 // DELETE /api/clientes/:id

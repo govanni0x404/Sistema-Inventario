@@ -4,7 +4,7 @@ import { Barcode, Search, Plus } from "lucide-react";
 // import { Upload } from "lucide-react";
 import { productosApi } from "../api/productos";
 import { ApiError } from "../api/client";
-import type { Producto, ProductoInput } from "../types/producto";
+import type { Producto, ProductoCreacionInput } from "../types/producto";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Input } from "@/components/ui/input";
@@ -53,7 +53,7 @@ export default function ProductosPage() {
 
   const { page, setPage, pageItems, totalItems, pageSize } = usePagedList(filtered, 10, q);
 
-  const save = async (data: ProductoInput) => {
+  const save = async (data: ProductoCreacionInput) => {
     if (!modal) return;
     setSaving(true);
     setFieldErrors(undefined);

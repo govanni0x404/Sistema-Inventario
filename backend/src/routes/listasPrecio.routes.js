@@ -9,6 +9,7 @@ const router = Router();
 router.get("/", asyncHandler(controller.listar));
 router.get("/:id/precios", asyncHandler(controller.listarPrecios));
 router.post("/", requireSeccion("precios"), asyncHandler(controller.crear));
+router.post("/:id/copiar-precios", requireSeccion("precios"), asyncHandler(controller.copiarPrecios));
 router.put("/:id", requireSeccion("precios"), asyncHandler(controller.actualizar));
 router.delete("/:id", requireSeccion("precios"), asyncHandler(controller.eliminar));
 router.put("/:id/precios/:productoId", requireSeccion("precios"), asyncHandler(controller.guardarPrecio));

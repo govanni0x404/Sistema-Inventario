@@ -120,6 +120,7 @@ export default function ClientesPage() {
               <TableRow>
                 <TableHead>Cliente</TableHead>
                 <TableHead>Contacto</TableHead>
+                <TableHead>Crédito máximo</TableHead>
                 <TableHead className="w-24 text-right">Acciones</TableHead>
               </TableRow>
             </TableHeader>
@@ -150,6 +151,7 @@ export default function ClientesPage() {
                     <TableCell className="font-body text-xs text-muted-foreground">
                       {[c.telefono, c.email, c.direccion].filter(Boolean).join(" · ") || "Sin datos adicionales"}
                     </TableCell>
+                    <TableCell className="tabular-nums">{money(c.limiteCredito)}</TableCell>
                     <TableCell>
                       <div className="flex gap-1 justify-end">
                         <Button
@@ -180,7 +182,7 @@ export default function ClientesPage() {
                   </TableRow>
                   {expanded === c.id && (
                     <TableRow id={`cliente-detalle-${c.id}`} className="hover:bg-transparent">
-                      <TableCell colSpan={3} className="bg-muted/40 whitespace-normal py-3">
+                      <TableCell colSpan={4} className="bg-muted/40 whitespace-normal py-3">
                         <div className="font-body text-xs font-medium mb-2 text-muted-foreground">Historial de compras</div>
                         {detalleCargando && <div className="font-body text-xs text-muted-foreground">Cargando…</div>}
                         {!detalleCargando && detalle && detalle.ventas.length === 0 && (

@@ -163,7 +163,7 @@ export default function NegocioPage() {
             <div className="space-y-2">
               <Label htmlFor="descuento-maximo-caja" className="flex items-center gap-1.5"><Percent size={14} aria-hidden="true" className="text-primary" /> Descuento máximo en caja (%)</Label>
               <Input id="descuento-maximo-caja" type="number" required min={0} max={100} step={1} value={maximo} onChange={(event) => setMaximo(event.target.value)} />
-              <p className="text-xs text-muted-foreground">Se aplica al descuento por producto y al total del ticket. Con 0 % se desactivan los descuentos.</p>
+              <p className="text-xs text-muted-foreground">Por defecto es 70 %. Se aplica por producto y al total de ventas y preventas nuevas. Con 0 % se desactivan los descuentos.</p>
             </div>
           </div>
         </section>

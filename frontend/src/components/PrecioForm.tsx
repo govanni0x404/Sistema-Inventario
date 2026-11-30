@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import type { Producto } from "../types/producto";
 import { Label } from "@/components/ui/label";
@@ -7,10 +7,10 @@ import { Button } from "@/components/ui/button";
 import { DialogFooter } from "@/components/ui/dialog";
 import { money } from "../lib/format";
 
-function Field({ label, error, children }: { label: string; error?: string; children: ReactNode }) {
+function Field({ id, label, error, children }: { id: string; label: string; error?: string; children: ReactNode }) {
   return (
     <div className="space-y-1.5">
-      <Label>{label}</Label>
+      <Label htmlFor={id}>{label}</Label>
       {children}
       {error && <p className="text-xs text-destructive">{error}</p>}
     </div>
@@ -23,13 +23,19 @@ export default function PrecioForm({
   onCancel,
   onSave,
   saving,
+  soloVenta = false,
+  acciones,
 }: {
   producto: Producto;
   fieldErrors?: Record<string, string[]>;
   onCancel: () => void;
   onSave: (data: { precioCompra: number; precioVenta: number }) => void;
   saving?: boolean;
+  soloVenta?: boolean;
+  acciones?: ReactNode;
 }) {
+  const compraId = useId();
+  const ventaId = useId();
   const [precioCompra, setPrecioCompra] = useState(String(producto.precioCompra));
   const [precioVenta, setPrecioVenta] = useState(String(producto.precioVenta));
 
@@ -51,11 +57,11 @@ export default function PrecioForm({
         <span className="text-foreground font-medium">{producto.nombre}</span> <span className="font-mono">{producto.codigoBarras}</span>
       </div>
 
-      <Field label="Precio de compra" error={err("precioCompra")}>
-        <Input value={precioCompra} onChange={(e) => setNumber(setPrecioCompra, e.target.value)} inputMode="decimal" required />
+      <Field id={compraId} label="Precio de compra" error={err("precioCompra")}>
+        <Input id={compraId} value={precioCompra} onChange={(e) => setNumber(setPrecioCompra, e.target.value)} inputMode="decimal" readOnly={soloVenta} required />
       </Field>
-      <Field label="Precio de venta" error={err("precioVenta")}>
-        <Input value={precioVenta} onChange={(e) => setNumber(setPrecioVenta, e.target.value)} inputMode="decimal" required />
+      <Field id={ventaId} label="Precio de venta" error={err("precioVenta")}>
+        <Input id={ventaId} value={precioVenta} onChange={(e) => setNumber(setPrecioVenta, e.target.value)} inputMode="decimal" required />
       </Field>
 
       <div className="flex justify-between font-body text-xs text-muted-foreground px-1">
@@ -66,6 +72,7 @@ export default function PrecioForm({
         </span>
       </div>
 
+      {acciones}
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onCancel}>
           Cancelar

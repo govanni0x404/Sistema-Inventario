@@ -61,6 +61,7 @@ app.use("/api/productos", auth, productosRoutes);
 app.use("/api/clientes", auth, clientesRoutes);
 app.use("/api/proveedores", auth, proveedoresRoutes);
 app.use("/api/ventas", auth, ventasRoutes);
+app.use("/api/creditos", auth, require("./routes/creditos.routes"));
 app.use("/api/cotizaciones", auth, require("./routes/cotizaciones.routes"));
 app.use("/api/permisos", auth, requireAdmin, permisosRoutes);
 app.use("/api/usuarios", auth, requireAdmin, usuariosRoutes);

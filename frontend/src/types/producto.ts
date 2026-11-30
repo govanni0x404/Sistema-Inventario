@@ -63,6 +63,10 @@ export type ProductoInput = {
   proveedorId?: string | null;
 } & Partial<ParametrosProducto>;
 
+export type ProductoCreacionInput = ProductoInput & {
+  preciosListas?: { listaPrecioId: string; precio: number }[];
+};
+
 export interface ImportarResultadoFila {
   fila: number;
   codigoBarras: string | null;

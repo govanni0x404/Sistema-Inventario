@@ -15,7 +15,7 @@ const VACIO: Negocio = {
   venderSinStock: false,
   agruparProductosCaja: true,
   documentoVentaDefecto: "interno",
-  descuentoMaximoCaja: 100,
+  descuentoMaximoCaja: 70,
 };
 
 type NegocioState = {

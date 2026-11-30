@@ -1,6 +1,7 @@
-import { memo } from "react";
+import { memo, useState } from "react";
 import { Minus, Percent, Plus, ScanBarcode, ShoppingCart, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { moneyCaja as money } from "@/lib/format";
 
@@ -16,10 +17,40 @@ type Linea = {
   descuentoEnCentavos: number;
 };
 
+function CantidadLinea({ fila, bloqueada, cambiar }: {
+  fila: Linea;
+  bloqueada: boolean;
+  cambiar: (id: string, cantidad: number) => void;
+}) {
+  const [borrador, setBorrador] = useState<string | null>(null);
+
+  function guardar() {
+    if (borrador !== null && borrador !== "") cambiar(fila.id, Number(borrador));
+    setBorrador(null);
+  }
+
+  return (
+    <div className="mx-auto flex w-fit items-center gap-1 rounded-lg border bg-background p-0.5">
+      <Button type="button" size="icon" variant="ghost" className="size-8" disabled={bloqueada || fila.cantidad <= 1}
+        aria-label={`Restar una unidad de ${fila.nombre}`} onClick={() => cambiar(fila.id, fila.cantidad - 1)}><Minus size={14} /></Button>
+      <Input type="text" inputMode="numeric" aria-label={`Cantidad de ${fila.nombre}`} disabled={bloqueada}
+        className="h-8 w-[9ch] border-transparent px-1 text-center font-semibold tabular-nums shadow-none"
+        value={borrador ?? fila.cantidad} onFocus={(evento) => evento.currentTarget.select()}
+        onChange={(evento) => { if (/^\d*$/.test(evento.target.value)) setBorrador(evento.target.value); }} onBlur={guardar}
+        onKeyDown={(evento) => {
+          if (evento.key === "Enter") { evento.preventDefault(); evento.currentTarget.blur(); }
+          if (evento.key === "Escape") setBorrador(null);
+        }} />
+      <Button type="button" size="icon" variant="ghost" className="size-8" disabled={bloqueada || fila.cantidad >= fila.stockMax}
+        aria-label={`Agregar una unidad de ${fila.nombre}`} onClick={() => cambiar(fila.id, fila.cantidad + 1)}><Plus size={14} /></Button>
+    </div>
+  );
+}
+
 function CajaGrilla({ filas, bloqueada, editarDescuento, descuentosActivos, cambiarCantidad, quitar }: {
   filas: Linea[];
   bloqueada: boolean;
-  cambiarCantidad: (id: string, delta: number) => void;
+  cambiarCantidad: (id: string, cantidad: number) => void;
   editarDescuento: (id: string) => void;
   descuentosActivos: boolean;
   quitar: (id: string) => void;
@@ -46,13 +77,7 @@ function CajaGrilla({ filas, bloqueada, editarDescuento, descuentosActivos, camb
                 {fila.cantidad > fila.stockMax && <p className="mt-1 text-xs text-destructive">Solo {fila.stockMax} disponibles.</p>}
               </TableCell>
               <TableCell>
-                <div className="mx-auto flex w-fit items-center gap-1 rounded-lg border bg-background p-0.5">
-                  <Button type="button" size="icon" variant="ghost" className="size-8" disabled={bloqueada || fila.cantidad <= 1}
-                    aria-label={`Restar una unidad de ${fila.nombre}`} onClick={() => cambiarCantidad(fila.id, -1)}><Minus size={14} /></Button>
-                  <span className="min-w-5 text-center text-sm font-semibold tabular-nums">{fila.cantidad}</span>
-                  <Button type="button" size="icon" variant="ghost" className="size-8" disabled={bloqueada || fila.cantidad >= fila.stockMax}
-                    aria-label={`Agregar una unidad de ${fila.nombre}`} onClick={() => cambiarCantidad(fila.id, 1)}><Plus size={14} /></Button>
-                </div>
+                <CantidadLinea fila={fila} bloqueada={bloqueada} cambiar={cambiarCantidad} />
               </TableCell>
               <TableCell className="money text-right tabular-nums">{money(fila.precio)}</TableCell>
               <TableCell className="text-right">
@@ -63,7 +88,7 @@ function CajaGrilla({ filas, bloqueada, editarDescuento, descuentosActivos, camb
               </TableCell>
               <TableCell className="money text-right font-semibold tabular-nums">{money((fila.brutoEnCentavos - fila.descuentoEnCentavos) / 100)}</TableCell>
               <TableCell>
-                <Button type="button" size="icon" variant="ghost" className="size-8 text-muted-foreground hover:bg-destructive/10 hover:text-destructive" disabled={bloqueada}
+                <Button type="button" size="icon" variant="ghost" className="size-8 bg-destructive/10 text-destructive hover:bg-destructive/20 hover:text-destructive" disabled={bloqueada}
                   aria-label={`Quitar ${fila.nombre}`} onClick={() => quitar(fila.id)}><Trash2 size={15} /></Button>
               </TableCell>
             </TableRow>

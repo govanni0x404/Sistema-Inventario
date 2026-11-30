@@ -1,7 +1,7 @@
 const prisma = require("../lib/prisma");
 const { inicioDeDia, finDeDia, claveDia, resolverRango, sumarDias } = require("../lib/rangoFechas");
 const { stockCajaInclude, conStockCaja } = require("../lib/stockBodega");
-const { agruparProductosVendidos } = require("../lib/reportesVenta");
+const { agruparProductosVendidos, agruparCobrosPorMetodo } = require("../lib/reportesVenta");
 
 // GET /api/dashboard?dias=7|30|90 o ?desde=YYYY-MM-DD&hasta=YYYY-MM-DD — resumen agregado
 // para la pantalla principal. "Ventas de hoy" siempre es el día calendario actual (referencia
@@ -30,11 +30,7 @@ async function resumen(req, res) {
       select: { id: true, nombre: true, codigoBarras: true, stockBodegas: stockCajaInclude, stockMinimo: true, precioCompra: true, unidad: { select: { nombre: true } } },
     }).then((filas) => filas.map(conStockCaja)),
     prisma.venta.findMany({ where: ventasDelRango, select: { fecha: true, total: true } }),
-    prisma.ventaPago.groupBy({
-      by: ["metodoPago"],
-      where: { venta: ventasDelRango },
-      _sum: { monto: true },
-    }),
+    agruparCobrosPorMetodo(rangoInicio, rangoFin),
     agruparProductosVendidos(rangoInicio, rangoFin, 5),
     prisma.venta.groupBy({
       by: ["usuarioId"],
@@ -113,9 +109,7 @@ async function resumen(req, res) {
       total: Number(v.total), esCortesia: v.esCortesia,
       pagos: v.pagos.map((p) => ({ metodoPago: p.metodoPago, monto: Number(p.monto) })),
     })),
-    ventasPorMetodo: ventasPorMetodoRaw
-      .map((v) => ({ metodoPago: v.metodoPago, total: Number(v._sum.monto || 0) }))
-      .sort((a, b) => b.total - a.total),
+    ventasPorMetodo: ventasPorMetodoRaw.map(({ metodoPago, total }) => ({ metodoPago, total })),
     productosTop,
     stockBajo: stockBajo
       .sort((a, b) => a.stock - b.stock)

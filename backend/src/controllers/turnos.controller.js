@@ -5,8 +5,14 @@ const { bloquearTurnoExclusivo } = require("../lib/turnoLock");
 const { fechaDeQuery } = require("../lib/rangoFechas");
 const { aCentavos, montoEnCentavos } = require("../lib/dinero");
 const { buscarTurnoAbierto, verificarDuenoTurno } = require("../lib/turnoAbierto");
+const { registrarAuditoria } = require("../lib/auditoria");
+const { efectivoDisponibleCentavos } = require("../lib/efectivoTurno");
 
-const round2 = (n) => Math.round(n * 100) / 100;
+const FONDO_MAXIMO_CENTAVOS = 10_000_000 * 100;
+
+function validarFondoMaximo(centavos) {
+  if (centavos > FONDO_MAXIMO_CENTAVOS) throw new HttpError(400, "El fondo no puede superar $10.000.000");
+}
 
 const INCLUDE = {
   caja: { select: { id: true, nombre: true } },
@@ -31,7 +37,7 @@ function serialize(t) {
 // pagada mitad efectivo mitad tarjeta, así que se agrupa por VentaPago (no por Venta), y
 // la cantidad/total de ventas se cuenta aparte sobre Venta para no duplicar por pago.
 async function resumenVentasDeTurno(turnoCajaId, db = prisma) {
-  const [gruposPago, ventasAgg, gruposDevolucion] = await Promise.all([
+  const [gruposPago, ventasAgg, gruposDevolucion, reembolsosMixtos] = await Promise.all([
     db.ventaPago.groupBy({
       by: ["metodoPago"],
       where: { venta: { turnoCajaId } },
@@ -44,6 +50,9 @@ async function resumenVentasDeTurno(turnoCajaId, db = prisma) {
       where: { turnoCajaId, metodoReembolso: { not: null } },
       _sum: { total: true },
     }),
+    db.reembolsoDevolucion.groupBy({
+      by: ["metodoPago"], where: { devolucion: { turnoCajaId } }, _sum: { monto: true },
+    }),
   ]);
 
   const porMetodo = { efectivo: 0, tarjeta: 0, transferencia: 0 };
@@ -53,6 +62,9 @@ async function resumenVentasDeTurno(turnoCajaId, db = prisma) {
   const devolucionesPorMetodo = { efectivo: 0, tarjeta: 0, transferencia: 0 };
   for (const g of gruposDevolucion) {
     devolucionesPorMetodo[g.metodoReembolso] = Number(g._sum.total || 0);
+  }
+  for (const g of reembolsosMixtos) {
+    devolucionesPorMetodo[g.metodoPago] = (devolucionesPorMetodo[g.metodoPago] ?? 0) + Number(g._sum.monto || 0);
   }
 
   return {
@@ -162,6 +174,7 @@ async function abrir(req, res) {
     if (montoInicial === undefined && aCentavos(fondo) !== fondoFijoEsperado) {
       throw new HttpError(409, "Cambió el fondo fijo. Revisa el monto actualizado antes de abrir la caja");
     }
+    validarFondoMaximo(aCentavos(fondo));
 
     return tx.turnoCaja.create({
       data: {
@@ -175,6 +188,52 @@ async function abrir(req, res) {
   });
 
   res.status(201).json(serialize(turno));
+}
+
+const datosTurnoSchema = z.object({
+  tipoTurnoId: z.string().uuid(),
+  montoInicial: montoEnCentavos,
+});
+const editarSchema = datosTurnoSchema.extend({ anterior: datosTurnoSchema });
+
+async function editar(req, res) {
+  const parsed = editarSchema.safeParse(req.body);
+  if (!parsed.success) throw new HttpError(400, "Selecciona un tipo de turno e ingresa un fondo válido");
+  const { tipoTurnoId, montoInicial, anterior } = parsed.data;
+
+  const actualizado = await prisma.$transaction(async (tx) => {
+    await bloquearTurnoExclusivo(tx);
+    const turno = await tx.turnoCaja.findUnique({ where: { id: req.params.id }, include: INCLUDE });
+    if (!turno) throw new HttpError(404, "Turno no encontrado");
+    if (turno.fechaCierre) throw new HttpError(409, "Este turno ya está cerrado");
+    await verificarDuenoTurno(turno, req.user);
+
+    const fondoActual = aCentavos(turno.montoInicial);
+    if (turno.tipoTurnoId === tipoTurnoId && fondoActual === montoInicial) return turno;
+    if (turno.tipoTurnoId !== anterior.tipoTurnoId || fondoActual !== anterior.montoInicial) {
+      throw new HttpError(409, "El turno cambió en otra sesión. Revisa los datos actualizados");
+    }
+    if (montoInicial !== fondoActual) validarFondoMaximo(montoInicial);
+    if (turno.tipoTurnoId !== tipoTurnoId) {
+      const tipo = await tx.tipoTurno.findFirst({ where: { id: tipoTurnoId, activo: true }, select: { id: true } });
+      if (!tipo) throw new HttpError(404, "Tipo de turno no encontrado o inactivo");
+    }
+
+    const nuevo = await tx.turnoCaja.update({
+      where: { id: turno.id }, data: { tipoTurnoId, montoInicial: montoInicial / 100 }, include: INCLUDE,
+    });
+    await registrarAuditoria(tx, {
+      accion: "turno_caja_editado",
+      usuarioId: req.user.id,
+      usuarioAfectadoId: turno.usuarioAperturaId,
+      detalle: `${turno.caja.nombre} · Turno ${turno.id}`,
+      valorAnterior: `${turno.tipoTurno.nombre} · Fondo inicial: ${fondoActual / 100} CLP`,
+      valorNuevo: `${nuevo.tipoTurno.nombre} · Fondo inicial: ${montoInicial / 100} CLP`,
+    });
+    return nuevo;
+  });
+
+  res.json(serialize(actualizado));
 }
 
 const cerrarSchema = z.object({
@@ -199,12 +258,7 @@ async function cerrar(req, res) {
     if (turno.fechaCierre) throw new HttpError(409, "Este turno ya está cerrado");
     await verificarDuenoTurno(turno, req.user);
 
-    const { porMetodo, devolucionesPorMetodo } = await resumenVentasDeTurno(turno.id, tx);
-    const { ingresos, retiros } = await resumenMovimientosCaja(turno.id, tx);
-    // El efectivo devuelto en el turno salió de la caja: se resta de lo esperado.
-    const montoEsperado = round2(
-      Number(turno.montoInicial) + porMetodo.efectivo - devolucionesPorMetodo.efectivo + ingresos - retiros
-    );
+    const montoEsperado = (await efectivoDisponibleCentavos(tx, turno)) / 100;
     const montoContado = parsed.data.montoContado / 100;
 
     return tx.turnoCaja.update({
@@ -225,4 +279,4 @@ async function cerrar(req, res) {
   res.json({ ...serialize(actualizado), resumenVentas, movimientosCaja });
 }
 
-module.exports = { listar, actual, obtener, abrir, cerrar };
+module.exports = { listar, actual, obtener, abrir, editar, cerrar };

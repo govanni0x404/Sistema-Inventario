@@ -6,6 +6,7 @@ export interface Cliente {
   telefono: string | null;
   email: string | null;
   direccion: string | null;
+  limiteCredito: number;
   creadoEn: string;
 }
 
@@ -21,7 +22,8 @@ export interface ClienteConVentas extends Cliente {
 
 export type ClienteInput = {
   nombre: string;
-  telefono?: string;
-  email?: string;
-  direccion?: string;
+  telefono?: string | null;
+  email?: string | null;
+  direccion?: string | null;
+  limiteCredito?: number;
 };

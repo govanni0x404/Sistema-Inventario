@@ -8,6 +8,11 @@ export interface Bodega {
 
 export type BodegaInput = { nombre: string; direccion?: string | null; activo?: boolean };
 
+export interface StockPorBodega {
+  cantidad: number;
+  bodega: Pick<Bodega, "id" | "nombre" | "principal" | "activo">;
+}
+
 export interface StockBodegaItem {
   id: string;
   bodegaId: string;

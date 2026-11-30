@@ -11,6 +11,7 @@ const { aCentavos, MAX_CENTAVOS, montoEnCentavos, proporcionRedondeada, subtotal
 const { obtenerNegocio, DOCUMENTOS_VENTA } = require("./negocio.controller");
 const { bloquearCotizacion, estadoCotizacion, lineasCotizacion } = require("../lib/cotizaciones");
 const { registrarAuditoria } = require("../lib/auditoria");
+const { saldoCreditoPendienteCentavos } = require("../lib/creditoCliente");
 
 const METODOS_PAGO = require("../lib/metodosPago");
 const cantidadSchema = z.coerce.number().int().positive("La cantidad debe ser mayor a 0").max(2_147_483_647);
@@ -30,6 +31,7 @@ const ventaSchema = z
     listaPrecioId: z.string().uuid().optional().nullable(),
     tipoDocumento: z.enum(DOCUMENTOS_VENTA).optional(),
     esCortesia: z.boolean().optional().default(false),
+    esFiado: z.boolean().optional().default(false),
     motivoCortesia: z.string().trim().max(500, "El motivo no puede superar los 500 caracteres").optional().nullable(),
     pagos: z
       .array(
@@ -55,22 +57,27 @@ const ventaSchema = z
       )
       .min(1, "La venta debe tener al menos un producto"),
   })
-  .refine((data) => data.esCortesia || data.pagos.length >= 1, {
+  .refine((data) => data.esCortesia || data.esFiado || data.pagos.length >= 1, {
     message: "Indica al menos una forma de pago",
     path: ["pagos"],
+  })
+  .refine((data) => !data.esFiado || (data.clienteId && !data.esCortesia && data.pagos.length === 0), {
+    message: "Selecciona un cliente para la venta a crédito y registra el cobro cuando pague",
+    path: ["clienteId"],
   })
   .refine((data) => !data.esCortesia || (data.motivoCortesia && data.motivoCortesia.trim().length > 0), {
     message: "Indica el motivo de la cortesía",
     path: ["motivoCortesia"],
   });
 
-function serializeVenta({ claveIdempotencia, huellaSolicitud, ...venta }, importesPorItem) {
+function serializeVenta({ claveIdempotencia, huellaSolicitud, cobroCreditoItem, ...venta }, importesPorItem) {
   return {
     ...venta,
     subtotal: (aCentavos(venta.total) + aCentavos(venta.descuento)) / 100,
     descuento: Number(venta.descuento),
     total: Number(venta.total),
     pagos: venta.pagos?.map((p) => ({ ...p, monto: Number(p.monto) })),
+    ...(cobroCreditoItem && { pagoCredito: { monto: Number(cobroCreditoItem.monto), metodoPago: cobroCreditoItem.cobro.metodoPago } }),
     items: venta.items.map(({ costoUnitario, ...it }) => ({
       ...it,
       precioUnitario: Number(it.precioUnitario),
@@ -87,12 +94,14 @@ function serializeDevolucion({ claveIdempotencia, huellaSolicitud, ...d }) {
     ...d,
     total: Number(d.total),
     items: d.items.map((it) => ({ ...it, subtotal: Number(it.subtotal) })),
+    reembolsos: d.reembolsos?.map(({ metodoPago, monto }) => ({ metodoPago, monto: Number(monto) })),
   };
 }
 
 const DEVOLUCION_INCLUDE = {
   usuario: { select: { id: true, nombre: true } },
   items: true,
+  reembolsos: true,
 };
 
 const devolucionSchema = z.object({
@@ -117,6 +126,7 @@ const devolucionSchema = z.object({
       message: "Indica una sola cantidad por producto de la venta",
     }),
 });
+const anularSchema = devolucionSchema.omit({ items: true, metodoReembolso: true }).extend({ turnoCajaId: z.string().uuid() });
 
 function ordenarItems(venta) {
   return [...venta.items].sort((a, b) => a.productoId.localeCompare(b.productoId) || a.id.localeCompare(b.id));
@@ -201,7 +211,11 @@ async function listar(req, res) {
   if (metodoPago) where.pagos = { some: { metodoPago: String(metodoPago) } };
   if (turnoCajaId) where.turnoCajaId = String(turnoCajaId);
   if (tipo === "cortesia") where.esCortesia = true;
-  if (tipo === "cobrada") where.esCortesia = false;
+  if (tipo === "cobrada") {
+    where.esCortesia = false;
+    where.OR = [{ esFiado: false }, { cobroCreditoItem: { isNot: null } }];
+  }
+  if (tipo === "fiado") where.esFiado = true;
   if (tipo === "con-devolucion") where.devoluciones = { some: {} };
   if (fecha) {
     const inicio = fechaDeQuery(fecha, { nombre: "fecha" });
@@ -232,11 +246,31 @@ async function obtener(req, res) {
     where: { id: req.params.id },
     include: {
       ...VENTA_INCLUDE,
+      cobroCreditoItem: { include: { cobro: true } },
       devoluciones: { include: DEVOLUCION_INCLUDE, orderBy: { fecha: "desc" } },
     },
   });
   if (!venta) throw new HttpError(404, "Venta no encontrada");
   res.json(serializeVenta(venta, importesDeVenta(venta, ordenarItems(venta))));
+}
+
+async function listarCaja(req, res) {
+  const filtro = z.object({
+    pagina: z.coerce.number().int().min(1).max(100_000).default(1),
+    folio: z.string().optional(),
+  }).safeParse(req.query);
+  if (!filtro.success) throw new HttpError(400, "Página inválida");
+  const { pagina, folio } = filtro.data;
+  const where = { turnoCaja: { cajaId: req.params.cajaId }, ...filtroFolio(folio) };
+  const porPagina = 15;
+  const [total, ventas] = await prisma.$transaction([
+    prisma.venta.count({ where }),
+    prisma.venta.findMany({
+      where, include: { ...VENTA_INCLUDE, devoluciones: { include: DEVOLUCION_INCLUDE, orderBy: { fecha: "desc" } } },
+      orderBy: [{ fecha: "desc" }, { id: "desc" }], skip: (pagina - 1) * porPagina, take: porPagina,
+    }),
+  ]);
+  res.json({ total, porPagina, filas: ventas.map((venta) => serializeVenta(venta)) });
 }
 
 // POST /api/ventas — crea la venta, descuenta stock; todo en una transacción atómica.
@@ -246,7 +280,7 @@ async function crear(req, res) {
     return res.status(400).json({ error: "Datos inválidos", detalles: parsed.error.flatten() });
   }
   const {
-    claveIdempotencia, turnoCajaId, clienteId, listaPrecioId, tipoDocumento, pagos, items, descuento: descuentoTicket, esCortesia, motivoCortesia, cotizacionId,
+    claveIdempotencia, turnoCajaId, clienteId, listaPrecioId, tipoDocumento, pagos, items, descuento: descuentoTicket, esCortesia, esFiado, motivoCortesia, cotizacionId,
   } = parsed.data;
   const usuarioId = req.user.id;
 
@@ -266,6 +300,7 @@ async function crear(req, res) {
     ...(cotizacionId && { cotizacionId }),
     ...(tipoDocumento !== undefined && { tipoDocumento }),
     esCortesia,
+    ...(esFiado && { esFiado }),
     motivoCortesia: esCortesia ? motivoCortesia : null,
     descuentoTicket,
     pagos: esCortesia ? [] : [...pagos].sort((a, b) => a.metodoPago.localeCompare(b.metodoPago)),
@@ -315,7 +350,12 @@ async function crear(req, res) {
       }
     }
 
-    if (clienteId) {
+    let limiteCredito;
+    if (esFiado) {
+      const [cliente] = await tx.$queryRaw`SELECT "limiteCredito" FROM clientes WHERE id = ${clienteId} FOR NO KEY UPDATE`;
+      if (!cliente) throw new HttpError(404, "Cliente no encontrado");
+      limiteCredito = aCentavos(cliente.limiteCredito);
+    } else if (clienteId) {
       const cliente = await tx.cliente.findUnique({ where: { id: clienteId } });
       if (!cliente) throw new HttpError(404, "Cliente no encontrado");
     }
@@ -399,7 +439,16 @@ async function crear(req, res) {
       throw new HttpError(400, `El descuento total supera el máximo de ${maximoDescuento} %`);
     }
 
-    if (!esCortesia) {
+    if (esFiado && total <= 0) throw new HttpError(400, "El monto de una venta a crédito debe ser mayor que cero");
+    if (esFiado) {
+      const pendiente = await saldoCreditoPendienteCentavos(tx, clienteId);
+      if (total > limiteCredito - pendiente) {
+        const disponible = new Intl.NumberFormat("es-CL", { style: "currency", currency: "CLP", maximumFractionDigits: 2 })
+          .format(Math.max(0, limiteCredito - pendiente) / 100);
+        throw new HttpError(409, `La venta supera el crédito disponible del cliente (${disponible})`);
+      }
+    }
+    if (!esCortesia && !esFiado) {
       const sumaPagos = pagos.reduce((s, p) => s + p.monto, 0);
       if (sumaPagos !== total) {
         throw new HttpError(400, `La suma de los pagos (${(sumaPagos / 100).toFixed(2)}) no coincide con el total (${(total / 100).toFixed(2)})`);
@@ -421,13 +470,14 @@ async function crear(req, res) {
         total: total / 100,
         tipoDocumento: tipoDocumento ?? configuracion.documentoVentaDefecto,
         esCortesia,
+        esFiado,
         motivoCortesia: esCortesia ? motivoCortesia.trim() : null,
         usuarioId,
         claveIdempotencia,
         huellaSolicitud,
         turnoCajaId: turnoAbierto.id,
         items: { create: itemsData },
-        ...(esCortesia ? {} : { pagos: { create: pagos.map((p) => ({ metodoPago: p.metodoPago, monto: p.monto / 100 })) } }),
+        ...(pagos.length && !esCortesia && { pagos: { create: pagos.map((p) => ({ metodoPago: p.metodoPago, monto: p.monto / 100 })) } }),
       },
       include: VENTA_INCLUDE,
     });
@@ -459,18 +509,19 @@ async function crear(req, res) {
 
 // POST /api/ventas/:id/devolucion — devuelve items (total o parcial) de una venta,
 // restaura stock y deja registro de auditoría. Venta.total original nunca se modifica.
-async function crearDevolucion(req, res) {
-  const parsed = devolucionSchema.safeParse(req.body);
+async function procesarDevolucion(req, res, anular) {
+  const parsed = (anular ? anularSchema : devolucionSchema).safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: "Datos inválidos", detalles: parsed.error.flatten() });
   }
-  const { claveIdempotencia, motivo, items, turnoCajaId, metodoReembolso: metodoPedido } = parsed.data;
+  const { claveIdempotencia, motivo, items = [], turnoCajaId, metodoReembolso: metodoPedido } = parsed.data;
   const ventaId = req.params.id;
   const usuarioId = req.user.id;
   const huellaSolicitud = claveIdempotencia ? createHash("sha256").update(JSON.stringify({
     ventaId,
     turnoCajaId: turnoCajaId ?? null,
     motivo: motivo || null,
+    ...(anular && { anular }),
     metodoReembolso: metodoPedido ?? null,
     items: [...items].sort((a, b) => a.ventaItemId.localeCompare(b.ventaItemId)).map((it) => [it.ventaItemId, it.cantidad]),
   })).digest("hex") : null;
@@ -500,22 +551,27 @@ async function crearDevolucion(req, res) {
       include: {
         items: { include: { devolucionItems: true } },
         pagos: true,
-        devoluciones: { select: { total: true, metodoReembolso: true } },
+        cobroCreditoItem: { include: { cobro: true } },
+        turnoCaja: { select: { cajaId: true } },
+        devoluciones: { select: { total: true, metodoReembolso: true, reembolsos: true } },
       },
     });
     if (!venta) throw new HttpError(404, "Venta no encontrada");
 
-    // Cómo se reembolsa: una cortesía no se pagó, así que no hay reembolso de dinero.
+    const creditoPagado = venta.cobroCreditoItem;
+    const pagosOriginales = creditoPagado ? [{ monto: creditoPagado.monto, metodoPago: creditoPagado.cobro.metodoPago }] : venta.pagos;
+    // Una devolución de fiado pendiente reduce la deuda. Un crédito cobrado se reembolsa por su medio de cobro.
     let metodoReembolso = null;
-    if (!venta.esCortesia) {
-      if (venta.pagos.length === 1) {
-        metodoReembolso = venta.pagos[0].metodoPago;
+    if (venta.esFiado && !creditoPagado && metodoPedido) throw new HttpError(400, "La devolución se descontará de la deuda pendiente");
+    if (!anular && !venta.esCortesia && (!venta.esFiado || creditoPagado)) {
+      if (pagosOriginales.length === 1) {
+        metodoReembolso = pagosOriginales[0].metodoPago;
         if (metodoPedido && metodoPedido !== metodoReembolso) {
           throw new HttpError(400, "Usa el método de pago original para esta devolución");
         }
       } else {
         if (!metodoPedido) throw new HttpError(400, "Indica el método de reembolso");
-        if (venta.pagos.length > 0 && !venta.pagos.some((pago) => pago.metodoPago === metodoPedido)) {
+        if (pagosOriginales.length > 0 && !pagosOriginales.some((pago) => pago.metodoPago === metodoPedido)) {
           throw new HttpError(400, "Selecciona uno de los métodos de pago del ticket");
         }
         metodoReembolso = metodoPedido;
@@ -525,25 +581,54 @@ async function crearDevolucion(req, res) {
     // El efectivo devuelto sale de la caja del turno abierto (y se resta en su arqueo).
     const turnoAbierto = await buscarTurnoAbierto(tx, { turnoCajaId });
     if (turnoCajaId && !turnoAbierto) throw new HttpError(409, "El turno seleccionado ya no está abierto");
+    if (anular && venta.turnoCaja?.cajaId !== turnoAbierto.cajaId) {
+      throw new HttpError(409, "La venta corresponde a otra caja");
+    }
     if (metodoReembolso === "efectivo" && !turnoAbierto) {
       throw new HttpError(409, "Abre un turno de caja para devolver efectivo");
     }
     await verificarDuenoTurno(turnoAbierto, req.user);
 
     const cantidades = new Map(items.map((it) => [it.ventaItemId, it.cantidad]));
+    if (anular) {
+      for (const item of venta.items) {
+        const restante = item.cantidad - item.devolucionItems.reduce((suma, dev) => suma + dev.cantidad, 0);
+        if (restante > 0) cantidades.set(item.id, restante);
+      }
+      if (!cantidades.size) throw new HttpError(409, "La venta ya fue devuelta por completo");
+    }
     const { total, itemsData } = calcularDevolucion(venta, cantidades);
+
+    const disponiblePorMetodo = new Map(pagosOriginales.map((pago) => [pago.metodoPago, aCentavos(pago.monto)]));
+    for (const dev of venta.devoluciones) {
+      const pagosDevueltos = dev.metodoReembolso ? [{ metodoPago: dev.metodoReembolso, monto: dev.total }] : dev.reembolsos;
+      for (const pago of pagosDevueltos) {
+        const anterior = disponiblePorMetodo.get(pago.metodoPago) ?? 0;
+        disponiblePorMetodo.set(pago.metodoPago, anterior - aCentavos(pago.monto));
+      }
+    }
+
+    let reembolsos = [];
+    if (anular && total > 0 && (!venta.esFiado || creditoPagado)) {
+      let pendiente = aCentavos(total);
+      for (const [metodoPago, disponible] of disponiblePorMetodo) {
+        const monto = Math.min(pendiente, disponible);
+        if (monto <= 0) continue;
+        reembolsos.push({ metodoPago, monto: monto / 100 });
+        pendiente -= monto;
+      }
+      if (pendiente > 0) throw new HttpError(409, "El ticket no tiene un desglose suficiente. Emite la nota desde Historial de ventas");
+      if (reembolsos.length === 1) {
+        metodoReembolso = reembolsos[0].metodoPago;
+        reembolsos = [];
+      }
+    }
 
     // Con pago dividido, lo reembolsado con un método no puede superar lo que se pagó con
     // ese método (descontando reembolsos anteriores con el mismo método). Ventas antiguas
     // sin filas de pago no tienen el desglose, así que no se limitan aquí.
-    if (metodoReembolso && venta.pagos.length > 0) {
-      const pagado = venta.pagos
-        .filter((pago) => pago.metodoPago === metodoReembolso)
-        .reduce((suma, pago) => suma + aCentavos(pago.monto), 0);
-      const yaReembolsado = venta.devoluciones
-        .filter((dev) => dev.metodoReembolso === metodoReembolso)
-        .reduce((suma, dev) => suma + aCentavos(dev.total), 0);
-      const disponible = Math.max(0, pagado - yaReembolsado);
+    if (metodoReembolso && pagosOriginales.length > 0) {
+      const disponible = Math.max(0, disponiblePorMetodo.get(metodoReembolso) ?? 0);
       if (aCentavos(total) > disponible) {
         throw new HttpError(
           409,
@@ -559,13 +644,14 @@ async function crearDevolucion(req, res) {
     const devolucionCreada = await tx.devolucion.create({
       data: {
         ventaId,
-        motivo: motivo || null,
+        motivo: motivo || (anular ? "Anulación de venta" : null),
         total,
         metodoReembolso,
         turnoCajaId: turnoAbierto?.id ?? null,
         usuarioId,
         claveIdempotencia,
         huellaSolicitud,
+        ...(reembolsos.length > 0 && { reembolsos: { create: reembolsos } }),
         items: {
           create: itemsData.map(({ ventaItemId, cantidad, subtotal }) => ({ ventaItemId, cantidad, subtotal })),
         },
@@ -597,4 +683,7 @@ async function crearDevolucion(req, res) {
   res.status(201).json(serializeDevolucion(devolucion));
 }
 
-module.exports = { listar, obtener, crear, crearDevolucion };
+const crearDevolucion = (req, res) => procesarDevolucion(req, res, false);
+const anular = (req, res) => procesarDevolucion(req, res, true);
+
+module.exports = { listar, listarCaja, obtener, crear, crearDevolucion, anular };

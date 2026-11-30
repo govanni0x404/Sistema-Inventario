@@ -20,7 +20,7 @@ export default function CotizacionesPage() {
   const { negocio } = useNegocio();
   const [params, setParams] = useSearchParams();
   const id = params.get("detalle");
-  const [filtros, setFiltros] = useState({ q: "", estado: "" });
+  const [filtros, setFiltros] = useState({ q: "", estado: params.get("estado") === "vigente" ? "vigente" : "" });
   const [pagina, setPagina] = useState(1);
   const [recarga, setRecarga] = useState(0);
   const [resultado, setResultado] = useState<{ clave: string; data?: Awaited<ReturnType<typeof cotizacionesApi.listar>>; error?: string }>();

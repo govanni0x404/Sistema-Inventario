@@ -31,7 +31,6 @@ const UsuariosPage = lazy(() => import("./pages/UsuariosPage"));
 const CategoriasPage = lazy(() => import("./pages/CategoriasPage"));
 const UnidadesPage = lazy(() => import("./pages/UnidadesPage"));
 const RolesPage = lazy(() => import("./pages/RolesPage"));
-const ListasPrecioPage = lazy(() => import("./pages/ListasPrecioPage"));
 const ConsultasPage = lazy(() => import("./pages/ConsultasPage"));
 const BodegasPage = lazy(() => import("./pages/BodegasPage"));
 const TomaInventarioPage = lazy(() => import("./pages/TomaInventarioPage"));
@@ -60,7 +59,6 @@ const pages = {
   "/bodegas": <BodegasPage />,
   "/toma-inventario": <TomaInventarioPage />,
   "/precios": <PreciosPage />,
-  "/listas-precio": <ListasPrecioPage />,
   "/clientes": <ClientesPage />,
   "/proveedores": <ProveedoresPage />,
   "/historial": <HistorialPage />,
@@ -112,6 +110,7 @@ export default function App() {
                 <Route path="/configuracion-inicial" element={<Navigate to="/login" replace />} />
                 <Route element={<RequireAuth><AppLayout /></RequireAuth>}>
                   <Route index element={<Navigate to="/dashboard" replace />} />
+                  <Route path="/listas-precio" element={<Navigate to="/precios" replace />} />
                   {navItems.map((item) => (
                     <Route
                       key={item.to}

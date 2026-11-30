@@ -3,7 +3,7 @@ const METODOS_PAGO = require("../lib/metodosPago");
 const { resolverRango, claveDia } = require("../lib/rangoFechas");
 const HttpError = require("../lib/HttpError");
 const { filtroFolio } = require("../lib/folioVenta");
-const { agruparProductosVendidos, subtotalLineaSql } = require("../lib/reportesVenta");
+const { agruparProductosVendidos, agruparCobrosPorMetodo, subtotalLineaSql } = require("../lib/reportesVenta");
 const { subtotalLineaCentavos } = require("../lib/dinero");
 
 const LIMITE_DETALLE = 1000;
@@ -40,18 +40,9 @@ async function ventasPorMetodo(req, res) {
   const ahora = new Date();
   const { rangoInicio, rangoFin } = resolverRango(req.query, ahora);
 
-  const grupos = await prisma.ventaPago.groupBy({
-    by: ["metodoPago"],
-    where: { venta: { fecha: { gte: rangoInicio, lte: rangoFin } } },
-    _sum: { monto: true },
-    _count: true,
-  });
-
   res.json({
     rango: { desde: claveDia(rangoInicio), hasta: claveDia(rangoFin) },
-    metodos: grupos
-      .map((g) => ({ metodoPago: g.metodoPago, total: Number(g._sum.monto || 0), cantidad: g._count }))
-      .sort((a, b) => b.total - a.total),
+    metodos: await agruparCobrosPorMetodo(rangoInicio, rangoFin),
   });
 }
 
@@ -157,17 +148,30 @@ async function detallePagos(req, res) {
   const fecha = { gte: rangoInicio, lte: rangoFin };
   const venta = { ...filtroFolio(folio), esCortesia: false };
   const datosVenta = { select: { fecha: true, cliente: CLIENTE } };
-  const [pagos, reembolsos] = await Promise.all([
+  const [pagos, creditos, reembolsos, reembolsosMixtos] = await Promise.all([
     prisma.ventaPago.findMany({
       where: { venta: { ...venta, fecha }, ...(metodo && { metodoPago: metodo }) },
       select: { id: true, ventaId: true, metodoPago: true, monto: true, venta: datosVenta },
       orderBy: [{ venta: { fecha: "desc" } }, { id: "desc" }],
       take: LIMITE_DETALLE + 1,
     }),
+    prisma.cobroCreditoItem.findMany({
+      where: { venta, cobro: { fecha, ...(metodo && { metodoPago: metodo }) } },
+      select: { ventaId: true, monto: true, venta: datosVenta, cobro: { select: { fecha: true, metodoPago: true } } },
+      orderBy: [{ cobro: { fecha: "desc" } }, { ventaId: "desc" }],
+      take: LIMITE_DETALLE + 1,
+    }),
     prisma.devolucion.findMany({
-      where: { venta, fecha, total: { gt: 0 }, ...(metodo && { metodoReembolso: metodo }) },
+      where: { venta, fecha, total: { gt: 0 }, reembolsos: { none: {} }, OR: [{ venta: { esFiado: false } }, { metodoReembolso: { not: null } }],
+        ...(metodo && { metodoReembolso: metodo }) },
       select: { id: true, ventaId: true, metodoReembolso: true, total: true, fecha: true, venta: datosVenta },
       orderBy: [{ fecha: "desc" }, { id: "desc" }],
+      take: LIMITE_DETALLE + 1,
+    }),
+    prisma.reembolsoDevolucion.findMany({
+      where: { devolucion: { venta, fecha }, ...(metodo && { metodoPago: metodo }) },
+      select: { metodoPago: true, monto: true, devolucion: { select: { id: true, ventaId: true, fecha: true, venta: datosVenta } } },
+      orderBy: [{ devolucion: { fecha: "desc" } }, { devolucionId: "desc" }, { metodoPago: "desc" }],
       take: LIMITE_DETALLE + 1,
     }),
   ]);
@@ -176,9 +180,17 @@ async function detallePagos(req, res) {
       id: p.id, ventaId: p.ventaId, fecha: p.venta.fecha, cliente: p.venta.cliente?.nombre ?? null,
       operacion: "cobro", metodoPago: p.metodoPago, monto: Number(p.monto),
     })),
+    ...creditos.map((p) => ({
+      id: `credito-${p.ventaId}`, ventaId: p.ventaId, fecha: p.cobro.fecha, cliente: p.venta.cliente?.nombre ?? null,
+      operacion: "cobro", metodoPago: p.cobro.metodoPago, monto: Number(p.monto),
+    })),
     ...reembolsos.map((d) => ({
       id: d.id, ventaId: d.ventaId, fecha: d.fecha, cliente: d.venta.cliente?.nombre ?? null,
       operacion: "reembolso", metodoPago: d.metodoReembolso, monto: -Number(d.total),
+    })),
+    ...reembolsosMixtos.map(({ metodoPago, monto, devolucion: d }) => ({
+      id: `${d.id}-${metodoPago}`, ventaId: d.ventaId, fecha: d.fecha, cliente: d.venta.cliente?.nombre ?? null,
+      operacion: "reembolso", metodoPago, monto: -Number(monto),
     })),
   ].sort((a, b) => b.fecha - a.fecha || b.id.localeCompare(a.id));
 

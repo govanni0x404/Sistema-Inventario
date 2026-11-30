@@ -21,6 +21,7 @@ async function resetDb() {
     prisma.ventaEnEsperaItem.deleteMany(),
     prisma.ventaEnEspera.deleteMany(),
     prisma.ventaItem.deleteMany(),
+    prisma.cobroCredito.deleteMany(),
     prisma.venta.deleteMany(),
     prisma.cotizacion.deleteMany(),
     prisma.movimientoCaja.deleteMany(),

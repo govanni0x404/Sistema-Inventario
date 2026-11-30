@@ -4,6 +4,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { productosApi } from "../api/productos";
 import { ApiError } from "../api/client";
 import type { Producto } from "../types/producto";
+import StockPorBodegaDialog from "../components/StockPorBodegaDialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -147,7 +148,9 @@ export default function StockPage() {
                   <TableRow key={p.id}>
                     <TableCell>
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-body font-medium text-sm text-foreground">{p.nombre}</span>
+                        {p.inventariable ? <StockPorBodegaDialog producto={p} /> : (
+                          <span className="font-body font-medium text-sm text-foreground">{p.nombre}</span>
+                        )}
                         {p.codigoBarras && <span className="font-mono text-xs px-1.5 py-0.5 rounded bg-muted text-muted-foreground">{p.codigoBarras}</span>}
                         {!p.activo && <Badge variant="secondary">Inactivo</Badge>}
                         {!p.inventariable && <Badge variant="secondary">Sin control de stock</Badge>}

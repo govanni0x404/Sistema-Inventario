@@ -33,6 +33,7 @@ describe("Datos del negocio", () => {
     const res = await request(app).get("/api/negocio").set("Authorization", `Bearer ${cajero.token}`);
     expect(res.status).toBe(200);
     expect(res.body.nombre).toBe("Mi Negocio");
+    expect(res.body.descuentoMaximoCaja).toBe(70);
   });
 
   test("el admin guarda los datos y el RUT queda formateado", async () => {
@@ -43,6 +44,7 @@ describe("Datos del negocio", () => {
     expect(res.status).toBe(200);
     expect(res.body.rut).toBe("12.345.678-5");
     expect(res.body.email).toBeNull();
+    expect(res.body.descuentoMaximoCaja).toBe(70);
 
     const leido = await request(app).get("/api/negocio").set("Authorization", `Bearer ${cajero.token}`);
     expect(leido.body.nombre).toBe("Almacén Don Pepe");

@@ -31,6 +31,12 @@ export function printCotizacion(cotizacion: Cotizacion, negocio: Negocio) {
   });
 }
 
+export function abrirVentanaComprobante() {
+  const ventana = window.open("", "_blank", "width=380,height=600");
+  if (ventana) ventana.opener = null;
+  return ventana;
+}
+
 function printDocument(negocio: Negocio, documento: {
   titulo: string;
   folio: string;
@@ -38,10 +44,8 @@ function printDocument(negocio: Negocio, documento: {
   contenido: string;
   mensaje?: string;
   aviso?: string;
-}) {
-  const ventana = window.open("", "_blank", "width=380,height=600");
+}, ventana = abrirVentanaComprobante()) {
   if (!ventana) return false;
-  ventana.opener = null;
 
   const encabezado = [
     negocio.rut ? `RUT ${escapeHtml(negocio.rut)}` : "",
@@ -124,6 +128,7 @@ export function printTicket(venta: Venta, negocio: Negocio) {
     <div class="fila"><span>Descuento</span><span>-${money(venta.descuento)}</span></div>` : "";
   const pagos = venta.esCortesia
     ? `<div class="meta">Cortesía${venta.motivoCortesia ? ` · ${escapeHtml(venta.motivoCortesia)}` : ""}</div>`
+    : venta.esFiado ? `<div class="meta">Venta a crédito</div>`
     : venta.pagos.map((p) => `
         <div class="fila meta"><span>${escapeHtml(ETIQUETAS_PAGO[p.metodoPago] ?? p.metodoPago)}</span><span>${money(p.monto)}</span></div>`).join("");
   const valorCortesia = venta.esCortesia
@@ -141,7 +146,7 @@ export function printTicket(venta: Venta, negocio: Negocio) {
       <div class="linea"></div>
       ${filaDescuento}
       ${valorCortesia}
-      <div class="fila total"><span>TOTAL COBRADO</span><span>${money(venta.esCortesia ? 0 : venta.total)}</span></div>
+      <div class="fila total"><span>${venta.esFiado ? "TOTAL A CRÉDITO" : "TOTAL COBRADO"}</span><span>${money(venta.esCortesia ? 0 : venta.total)}</span></div>
       <div class="linea"></div>
       ${pagos}`,
     mensaje: negocio.mensajeTicket || "¡Gracias por su compra!",
@@ -149,7 +154,7 @@ export function printTicket(venta: Venta, negocio: Negocio) {
   });
 }
 
-export function printNotaCredito(venta: Venta, devolucion: Devolucion, negocio: Negocio) {
+export function printNotaCredito(venta: Venta, devolucion: Devolucion, negocio: Negocio, ventana?: Window | null) {
   const productos = new Map(venta.items.map((it) => [it.id, it.producto]));
   const filas = devolucion.items.map((it) => {
     const producto = productos.get(it.ventaItemId);
@@ -161,9 +166,10 @@ export function printNotaCredito(venta: Venta, devolucion: Devolucion, negocio: 
   }).join("");
   const cliente = escapeHtml(venta.cliente?.nombre || "Cliente general");
   const metodo = devolucion.metodoReembolso;
-  const reembolso = devolucion.total === 0
+  const reembolsos = devolucion.reembolsos ?? [];
+  const reembolso = reembolsos.length ? reembolsos.map(({ metodoPago, monto }) => `${escapeHtml(ETIQUETAS_PAGO[metodoPago])} ${money(monto)}`).join(" · ") : devolucion.total === 0
     ? "Sin reembolso"
-    : metodo ? escapeHtml(ETIQUETAS_PAGO[metodo] ?? metodo) : "Sin método registrado";
+    : metodo ? escapeHtml(ETIQUETAS_PAGO[metodo] ?? metodo) : venta.esFiado ? "Descontado de la deuda" : "Sin método registrado";
 
   return printDocument(negocio, {
     titulo: "NOTA DE CRÉDITO INTERNA",
@@ -177,8 +183,8 @@ export function printNotaCredito(venta: Venta, devolucion: Devolucion, negocio: 
       <div class="linea"></div>
       ${filas}
       <div class="linea"></div>
-      <div class="fila total"><span>TOTAL REEMBOLSADO</span><span>${money(devolucion.total)}</span></div>
+      <div class="fila total"><span>${venta.esFiado && !metodo && !reembolsos.length ? "TOTAL ABONADO A LA DEUDA" : "TOTAL REEMBOLSADO"}</span><span>${money(devolucion.total)}</span></div>
       <div class="meta">Reembolso: ${reembolso}</div>`,
     aviso: "Documento de uso interno.",
-  });
+  }, ventana);
 }

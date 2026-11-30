@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Barcode, ExternalLink, ImagePlus, SlidersHorizontal } from "lucide-react";
 import { toast } from "sonner";
-import type { Producto, ProductoInput, TipoImpuestoProducto } from "@/types/producto";
+import type { Producto, ProductoCreacionInput, TipoImpuestoProducto } from "@/types/producto";
+import { NOMBRE_LISTA_PUBLICO, nombreListaVisible, type ListaPrecio } from "@/types/listaPrecio";
 import type { Proveedor } from "@/types/proveedor";
 import type { Categoria } from "@/types/categoria";
 import type { Unidad } from "@/types/unidad";
@@ -9,6 +10,7 @@ import { proveedoresApi } from "@/api/proveedores";
 import { categoriasApi } from "@/api/categorias";
 import { unidadesApi } from "@/api/unidades";
 import { productosApi } from "@/api/productos";
+import { listasPrecioApi } from "@/api/listasPrecio";
 import { ApiError } from "@/api/client";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
@@ -23,6 +25,7 @@ import ImagenProducto from "./ImagenProducto";
 import QuickCreatePopover from "./QuickCreatePopover";
 
 const SIN_ASIGNAR = "__none__";
+const PRECIO_MAXIMO = 99_999_999.99;
 const campo = "[&_[data-slot=input]]:min-h-12 [&_[data-slot=input]]:px-4 [&_[data-slot=input]]:text-base [&_[data-slot=select-trigger]]:min-h-12 [&_[data-slot=select-trigger]]:px-4 [&_[data-slot=select-trigger]]:text-base";
 const contrasteCampo = "dark:[&_[data-slot=input]]:border-foreground/40 dark:[&_[data-slot=input]]:bg-background/60 dark:[&_[data-slot=select-trigger]]:border-foreground/40 dark:[&_[data-slot=select-trigger]]:bg-background/60";
 const pestana = "min-h-11 gap-2 px-3 text-base font-semibold data-[state=active]:bg-primary data-[state=active]:text-primary-foreground";
@@ -57,13 +60,19 @@ function enlaceValido(valor: string) {
   }
 }
 
+function precioValido(valor: string) {
+  const monto = Number(valor);
+  return valor.trim() && Number.isFinite(monto) && monto >= 0 && monto <= PRECIO_MAXIMO &&
+    Math.abs(monto * 100 - Math.round(monto * 100)) < 0.00001;
+}
+
 export default function ProductoForm({ initial, catalogo, fieldErrors, onCancel, onDelete, onSave, saving }: {
   initial?: Producto;
   catalogo: Producto[];
   fieldErrors?: Record<string, string[]>;
   onCancel: () => void;
   onDelete?: () => void;
-  onSave: (data: ProductoInput) => void;
+  onSave: (data: ProductoCreacionInput) => void;
   saving?: boolean;
 }) {
   const [form, setForm] = useState(() => ({
@@ -86,12 +95,26 @@ export default function ProductoForm({ initial, catalogo, fieldErrors, onCancel,
   const [proveedores, setProveedores] = useState<Proveedor[]>([]);
   const [categorias, setCategorias] = useState<Categoria[]>([]);
   const [unidades, setUnidades] = useState<Unidad[]>([]);
+  const [listas, setListas] = useState<ListaPrecio[] | "error" | null>(null);
+  const [preciosPorLista, setPreciosPorLista] = useState<Record<string, string>>({});
+  const [recargaListas, setRecargaListas] = useState(0);
 
   useEffect(() => {
     proveedoresApi.listar().then(setProveedores).catch(() => toast.error("No se pudieron cargar los proveedores"));
     categoriasApi.listar(true).then(setCategorias).catch(() => toast.error("No se pudieron cargar las familias"));
     unidadesApi.listar(true).then(setUnidades).catch(() => toast.error("No se pudieron cargar las unidades"));
   }, []);
+
+  useEffect(() => {
+    if (initial) return;
+    let vigente = true;
+    listasPrecioApi.listar(true).then((datos) => {
+      if (vigente) setListas(datos);
+    }).catch(() => {
+      if (vigente) setListas("error");
+    });
+    return () => { vigente = false; };
+  }, [initial, recargaListas]);
 
   function set<K extends keyof typeof form>(key: K, value: (typeof form)[K]) {
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -153,18 +176,30 @@ export default function ProductoForm({ initial, catalogo, fieldErrors, onCancel,
     const minimo = Number(form.stockMinimo);
     if (!form.nombre.trim()) nuevos.nombre = "Escribe el nombre del producto.";
     if (!unidadId) nuevos.unidadId = "Selecciona una unidad.";
-    if (!form.precioVenta.trim() || !Number.isFinite(precio) || precio < 0 || precio > 99_999_999.99) nuevos.precioVenta = "Ingresa un precio válido.";
+    if (!precioValido(form.precioVenta)) nuevos.precioVenta = "Ingresa un precio válido de hasta dos decimales.";
+    const preciosListas = Array.isArray(listas) ? listas.flatMap(({ id }) => {
+      const valor = preciosPorLista[id];
+      if (!valor?.trim()) return [];
+      if (!precioValido(valor)) nuevos[`precio-lista-${id}`] = "Ingresa un precio válido de hasta dos decimales.";
+      return [{ listaPrecioId: id, precio: Number(valor) }];
+    }) : [];
     if (!Number.isInteger(minimo) || minimo < 0 || minimo > 2_147_483_647) nuevos.stockMinimo = "Ingresa una cantidad entera válida.";
     if (foto.tipo === "enlace" && !enlaceValido(foto.valor)) nuevos.imagenUrl = "Pega un enlace HTTPS directo a la imagen.";
     setErrores(nuevos);
     if (Object.keys(nuevos).length) {
-      setTab(nuevos.nombre || nuevos.unidadId ? "datos" : nuevos.precioVenta || nuevos.stockMinimo ? "parametros" : "imagen");
+      const errorEnPrecios = Object.keys(nuevos).some((key) => key.startsWith("precio"));
+      setTab(nuevos.nombre || nuevos.unidadId ? "datos" : errorEnPrecios || nuevos.stockMinimo ? "parametros" : "imagen");
+      return;
+    }
+    if (!initial && !Array.isArray(listas)) {
+      setTab("parametros");
       return;
     }
     onSave({
       ...form, codigoBarras: form.codigoBarras.trim() || null, nombre: form.nombre.trim(),
       categoriaId: form.categoriaId || null, subfamilia: form.subfamilia.trim() || null, unidadId,
       proveedorId: form.proveedorId || null, precioVenta: precio, stockMinimo: minimo,
+      ...(preciosListas.length ? { preciosListas } : {}),
       ...(foto.tipo === "archivo" ? { imagenArchivo: foto.valor } : {}),
       ...(foto.tipo === "enlace" ? { imagenUrl: foto.valor.trim() } : {}),
       ...(foto.tipo === "quitar" ? { imagenUrl: null, imagenArchivo: null } : {}),
@@ -245,10 +280,36 @@ export default function ProductoForm({ initial, catalogo, fieldErrors, onCancel,
               </div>
             ))}
           </div>
+          <fieldset className="min-w-0 space-y-3">
+            <legend className="font-semibold">Precios de venta</legend>
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <Field id="producto-precio" label={NOMBRE_LISTA_PUBLICO} error={err("precioVenta")}>
+                <Input id="producto-precio" type="number" min={0} max={PRECIO_MAXIMO} step="0.01" required
+                  value={form.precioVenta} onChange={(e) => set("precioVenta", e.target.value)} />
+              </Field>
+              {Array.isArray(listas) && listas.map((lista) => {
+                const id = `precio-lista-${lista.id}`;
+                return (
+                  <Field key={lista.id} id={id} label={nombreListaVisible(lista.nombre)} error={err(id)}>
+                    <Input id={id} type="number" min={0} max={PRECIO_MAXIMO} step="0.01"
+                      value={preciosPorLista[lista.id] ?? ""} placeholder="Usa el precio público"
+                      onChange={(e) => {
+                        setPreciosPorLista((prev) => ({ ...prev, [lista.id]: e.target.value }));
+                        setErrores((prev) => ({ ...prev, [id]: "" }));
+                      }} />
+                  </Field>
+                );
+              })}
+            </div>
+            {!initial && listas === null && <p role="status" className="text-sm text-muted-foreground">Cargando listas de precios…</p>}
+            {listas === "error" && (
+              <div className="flex flex-wrap items-center gap-2">
+                <p role="alert" className="text-sm text-destructive">No se pudieron cargar las listas de precios.</p>
+                <Button type="button" variant="outline" size="sm" onClick={() => { setListas(null); setRecargaListas((n) => n + 1); }}>Reintentar</Button>
+              </div>
+            )}
+          </fieldset>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            <Field id="producto-precio" label="Precio de venta" error={err("precioVenta")}>
-              <Input id="producto-precio" type="number" min={0} step="0.01" value={form.precioVenta} onChange={(e) => set("precioVenta", e.target.value)} />
-            </Field>
             <Field id="producto-stock-minimo" label="Stock mínimo" error={err("stockMinimo")}>
               <Input id="producto-stock-minimo" type="number" min={0} step={1} value={form.stockMinimo} onChange={(e) => set("stockMinimo", e.target.value)} />
             </Field>

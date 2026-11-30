@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Printer, Receipt, Undo2 } from "lucide-react";
 import { toast } from "sonner";
-import type { Venta } from "../types/venta";
+import { ETIQUETAS_PAGO, type Venta } from "../types/venta";
 import { ventasApi } from "../api/ventas";
 import { ApiError } from "../api/client";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
@@ -114,6 +114,7 @@ function DetalleVenta({
                     Cortesía
                   </Badge>
                 )}
+                {venta.esFiado && <Badge variant="secondary" className="shrink-0">{venta.pagoCredito ? "Crédito pagado" : "Crédito de cliente"}</Badge>}
                 {hayDevoluciones && (
                   <Badge variant="destructive" className="shrink-0">
                     {quedaAlgoPorDevolver ? "Devolución parcial" : "Devuelta"}
@@ -206,7 +207,7 @@ function DetalleVenta({
                 </div>
               )}
               <div className="flex items-center justify-between">
-                <span className="font-display text-base font-semibold text-foreground">Total cobrado</span>
+                <span className="font-display text-base font-semibold text-foreground">{venta.esFiado ? "Total a crédito" : "Total cobrado"}</span>
                 <span className="font-mono text-xl font-semibold text-primary">{money(venta.esCortesia ? 0 : venta.total)}</span>
               </div>
             </div>
@@ -228,7 +229,9 @@ function DetalleVenta({
                       <div className="ml-auto flex items-center gap-3">
                         <div className="text-right">
                           <div className="font-mono text-sm font-semibold">{money(d.total)}</div>
-                          <div className="text-xs capitalize text-muted-foreground">{d.total === 0 ? "Sin reembolso" : d.metodoReembolso ?? "Reembolso"}</div>
+                          <div className="text-xs capitalize text-muted-foreground">{d.reembolsos?.length
+                            ? d.reembolsos.map((pago) => `${ETIQUETAS_PAGO[pago.metodoPago]} ${money(pago.monto)}`).join(" · ")
+                            : d.total === 0 ? "Sin reembolso" : d.metodoReembolso ?? (venta.esFiado ? "Descontado de la deuda" : "Reembolso")}</div>
                         </div>
                         <Button variant="outline" size="sm" aria-label={`Imprimir nota ${folioNotaCredito(d.id)}`} onClick={() => {
                           if (!printNotaCredito(venta, d, negocio)) toast.error("Permite las ventanas emergentes para imprimir la nota.");

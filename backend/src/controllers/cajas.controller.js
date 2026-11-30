@@ -3,6 +3,9 @@ const prisma = require("../lib/prisma");
 const HttpError = require("../lib/HttpError");
 const { montoEnCentavos } = require("../lib/dinero");
 const { bloquearTurnoExclusivo } = require("../lib/turnoLock");
+const { verificarDuenoTurno } = require("../lib/turnoAbierto");
+const { enviarPulsoGaveta } = require("../lib/gaveta");
+const { registrarAuditoria } = require("../lib/auditoria");
 
 const cajaSchema = z.object({
   nombre: z.string().trim().min(1).max(80),
@@ -15,14 +18,16 @@ function serializar({ turnos, ...caja }) {
   return {
     ...caja,
     fondoFijo: Number(caja.fondoFijo ?? 0),
-    turnoAbierto: turno ? { id: turno.id, nombre: turno.tipoTurno.nombre, montoInicial: Number(turno.montoInicial) } : null,
+    turnoAbierto: turno ? {
+      id: turno.id, tipoTurnoId: turno.tipoTurnoId, nombre: turno.tipoTurno.nombre, montoInicial: Number(turno.montoInicial),
+    } : null,
   };
 }
 
 const include = {
   turnos: {
     where: { fechaCierre: null },
-    select: { id: true, montoInicial: true, tipoTurno: { select: { nombre: true } } },
+    select: { id: true, tipoTurnoId: true, montoInicial: true, tipoTurno: { select: { nombre: true } } },
     take: 1,
   },
 };
@@ -59,4 +64,17 @@ async function guardar(req, res) {
   res.status(id ? 200 : 201).json(serializar(caja));
 }
 
-module.exports = { listar, guardar };
+async function abrirGaveta(req, res) {
+  const loopback = ["127.0.0.1", "::1", "::ffff:127.0.0.1"];
+  if (!loopback.includes(req.socket.remoteAddress) || !["localhost", "127.0.0.1", "[::1]"].includes(req.hostname)) {
+    throw new HttpError(403, "Abre Kardexia desde el equipo conectado a la impresora");
+  }
+  const turno = await prisma.turnoCaja.findUnique({ where: { id: req.params.turnoId } });
+  if (!turno || turno.fechaCierre) throw new HttpError(409, "Abre un turno para usar la gaveta");
+  await verificarDuenoTurno(turno, req.user);
+  await enviarPulsoGaveta();
+  await registrarAuditoria(prisma, { accion: "gaveta_solicitada", usuarioId: req.user.id, detalle: `Turno ${turno.id}` });
+  res.sendStatus(204);
+}
+
+module.exports = { listar, guardar, abrirGaveta };

@@ -11,6 +11,7 @@ const fields: FieldDef[] = [
   { key: "telefono", label: "Teléfono" },
   { key: "email", label: "Correo", type: "email" },
   { key: "direccion", label: "Dirección" },
+  { key: "limiteCredito", label: "Crédito máximo (CLP)", type: "number", min: 0, max: 99_999_999.99, step: 0.01, required: true },
 ];
 
 export default function ClienteDialog({ cliente, cerrar, guardado }: {
@@ -26,9 +27,10 @@ export default function ClienteDialog({ cliente, cerrar, guardado }: {
     setFieldErrors(undefined);
     const input: ClienteInput = {
       nombre: data.nombre.trim(),
-      telefono: data.telefono?.trim() || undefined,
-      email: data.email?.trim() || undefined,
-      direccion: data.direccion?.trim() || undefined,
+      telefono: data.telefono?.trim() || null,
+      email: data.email?.trim() || null,
+      direccion: data.direccion?.trim() || null,
+      limiteCredito: Number(data.limiteCredito),
     };
     try {
       const resultado = cliente ? await clientesApi.actualizar(cliente.id, input) : await clientesApi.crear(input);
@@ -51,7 +53,7 @@ export default function ClienteDialog({ cliente, cerrar, guardado }: {
           <DialogTitle>{cliente ? "Editar cliente" : "Nuevo cliente"}</DialogTitle>
           <DialogDescription className="sr-only">Datos de contacto del cliente.</DialogDescription>
         </DialogHeader>
-        <EntityForm fields={fields} initial={cliente ? { ...cliente } : undefined} fieldErrors={fieldErrors}
+        <EntityForm fields={fields} initial={{ ...cliente, limiteCredito: cliente?.limiteCredito ?? 0 }} fieldErrors={fieldErrors}
           onCancel={cerrar} onSave={guardar} saving={saving} />
       </DialogContent>
     </Dialog>

@@ -10,6 +10,7 @@ const router = Router();
 // Bodega necesitan poder leerlo aunque el rol no tenga habilitada la sección "Productos".
 router.get("/", asyncHandler(controller.listar));
 router.get("/:id/imagen", asyncHandler(controller.obtenerImagen));
+router.get("/:id/stock-por-bodega", asyncHandler(controller.stockPorBodega));
 router.get("/:id", asyncHandler(controller.obtener));
 router.post("/", requireSeccion("productos"), asyncHandler(controller.crear));
 router.post("/codigo-barras", requireSeccion("productos"), asyncHandler(controller.generarCodigo));
@@ -18,6 +19,7 @@ router.put("/:id", requireSeccion("productos"), asyncHandler(controller.actualiz
 router.delete("/:id", requireSeccion("productos"), asyncHandler(controller.eliminar));
 
 router.get("/:id/historial-precios", requireSeccion("precios"), asyncHandler(controller.historialPrecios));
+router.put("/:id/precios", requireSeccion("precios"), asyncHandler(controller.actualizarPrecios));
 router.get("/:id/movimientos", requireSeccion("bodega"), asyncHandler(movimientos.listar));
 router.post("/:id/movimientos", requireSeccion("bodega"), asyncHandler(movimientos.crear));
 

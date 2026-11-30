@@ -71,6 +71,7 @@ export default function DevolucionDialog({
   const items = lineas.filter((it) => it.restante > 0);
   // Con pago dividido el backend exige elegir cómo se devuelve el dinero.
   const pideMetodoReembolso = !venta.esCortesia && venta.pagos.length > 1;
+  const reduceDeuda = venta.esFiado && !venta.pagoCredito;
   const seleccion = items.map((it) => ({ ventaItemId: it.id, cantidad: Number(cantidades[it.id]) || 0 })).filter((it) => it.cantidad > 0);
   const pagadoAntes = (venta.devoluciones ?? []).reduce((suma, d) => suma + aCentavos(d.total), 0);
   const reembolsoAcumulado = lineas.reduce((suma, it) => suma + proporcionRedondeada(
@@ -102,7 +103,9 @@ export default function DevolucionDialog({
         items: seleccion,
       });
       toast.success("Nota de crédito interna emitida", {
-        description: devolucion.total > 0 ? `Reembolso de ${money(devolucion.total)}` : "Devolución sin reembolso",
+        description: devolucion.total > 0
+          ? (venta.esFiado && !devolucion.metodoReembolso ? `Deuda reducida en ${money(devolucion.total)}` : `Reembolso de ${money(devolucion.total)}`)
+          : "Devolución sin reembolso",
         action: {
           label: "Imprimir",
           onClick: () => {
@@ -196,7 +199,7 @@ export default function DevolucionDialog({
 
             <div className="flex justify-between font-body text-sm px-1">
               <span className="text-muted-foreground">
-                {venta.esCortesia ? "Devolución de cortesía" : "Reembolso estimado"}
+                {venta.esCortesia ? "Devolución de cortesía" : reduceDeuda ? "Descuento de la deuda" : "Reembolso estimado"}
               </span>
               <span className="font-mono font-semibold">{money(aReembolsar)}</span>
             </div>

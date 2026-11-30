@@ -2,9 +2,10 @@ const { createHash } = require("node:crypto");
 const { z } = require("zod");
 const prisma = require("../lib/prisma");
 const HttpError = require("../lib/HttpError");
-const { bloquearTurnoCompartido } = require("../lib/turnoLock");
+const { bloquearTurnoCompartido, bloquearTurnoExclusivo } = require("../lib/turnoLock");
 const { buscarTurnoAbierto, verificarDuenoTurno } = require("../lib/turnoAbierto");
 const { montoEnCentavos } = require("../lib/dinero");
+const { efectivoDisponibleCentavos } = require("../lib/efectivoTurno");
 
 const TIPOS = ["retiro", "ingreso"];
 
@@ -54,10 +55,13 @@ async function crear(req, res) {
       }
     }
 
-    await bloquearTurnoCompartido(tx);
+    await (tipo === "retiro" ? bloquearTurnoExclusivo(tx) : bloquearTurnoCompartido(tx));
     const turnoAbierto = await buscarTurnoAbierto(tx, { turnoCajaId });
     if (!turnoAbierto) throw new HttpError(409, "No hay un turno de caja abierto");
     await verificarDuenoTurno(turnoAbierto, req.user);
+    if (tipo === "retiro" && monto > await efectivoDisponibleCentavos(tx, turnoAbierto)) {
+      throw new HttpError(409, "El retiro supera el efectivo disponible en caja");
+    }
 
     return tx.movimientoCaja.create({
       data: {
@@ -90,4 +94,13 @@ async function listarActual(req, res) {
   res.json(movimientos.map(serialize));
 }
 
-module.exports = { crear, listarActual };
+async function saldo(req, res) {
+  const turnoCajaId = z.string().uuid().safeParse(req.query.turnoCajaId);
+  if (!turnoCajaId.success) throw new HttpError(400, "Turno inválido");
+  const turno = await buscarTurnoAbierto(prisma, { turnoCajaId: turnoCajaId.data });
+  if (!turno) throw new HttpError(409, "No hay un turno de caja abierto");
+  await verificarDuenoTurno(turno, req.user);
+  res.json({ disponible: Math.max(0, await efectivoDisponibleCentavos(prisma, turno)) / 100 });
+}
+
+module.exports = { crear, listarActual, saldo };

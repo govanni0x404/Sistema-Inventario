@@ -54,6 +54,41 @@ describe("Listas de precio", () => {
     expect(precios.body).toHaveLength(0);
   });
 
+  test("copia una selección o todo el catálogo y mantiene el historial del destino", async () => {
+    const auth = { Authorization: `Bearer ${admin.token}` };
+    const otro = await crearProducto({ precioVenta: 80 });
+    const origen = await prisma.listaPrecio.create({ data: { nombre: "Mayorista" } });
+    const destino = await prisma.listaPrecio.create({ data: { nombre: "Especial" } });
+    await request(app).put(`/api/listas-precio/${origen.id}/precios/${producto.id}`).set(auth).send({ precio: 35 }).expect(200);
+    await request(app).put(`/api/listas-precio/${destino.id}/precios/${producto.id}`).set(auth).send({ precio: 65 }).expect(200);
+    const copiar = (data) => request(app).post(`/api/listas-precio/${destino.id}/copiar-precios`).set(auth).send(data);
+    const { body: seleccion } = await copiar({ origenId: origen.id, productoIds: [producto.id] }).expect(200);
+    expect(seleccion).toEqual({ total: 1, cambios: 1 });
+    const listar = () => request(app).get(`/api/listas-precio/${destino.id}/precios`).set(auth).expect(200);
+    expect((await listar()).body).toMatchObject([{ productoId: producto.id, precio: 35 }]);
+    const { body: historial } = await request(app).get(`/api/listas-precio/${destino.id}/precios/${producto.id}/historial`).set(auth).expect(200);
+    expect(historial).toContainEqual(expect.objectContaining({ precioAnterior: 65, precioNuevo: 35 }));
+
+    await copiar({ origenId: null, productoIds: [producto.id, "00000000-0000-4000-a000-000000000001"] }).expect(409);
+    expect((await listar()).body).toMatchObject([{ productoId: producto.id, precio: 35 }]);
+    const { body: todos } = await copiar({ origenId: null }).expect(200);
+    expect(todos).toEqual({ total: 2, cambios: 2 });
+    expect((await listar()).body).toEqual(expect.arrayContaining([
+      expect.objectContaining({ productoId: producto.id, precio: 50 }), expect.objectContaining({ productoId: otro.id, precio: 80 }),
+    ]));
+    expect((await copiar({ origenId: null }).expect(200)).body.cambios).toBe(0);
+    await copiar({ origenId: destino.id }).expect(400);
+  });
+
+  test("puede editar precios con el permiso de Precios y sin permiso de Productos", async () => {
+    await prisma.rolPermiso.create({ data: { rolId: cajero.usuario.rolId, seccion: "productos", permitido: false } });
+    const auth = { Authorization: `Bearer ${cajero.token}` };
+    const url = `/api/productos/${producto.id}/precios`;
+    await request(app).put(url).set(auth).send({ precioVenta: 60, nombre: "Otro" }).expect(400);
+    const { body } = await request(app).put(url).set(auth).send({ precioCompra: 30, precioVenta: 60 }).expect(200);
+    expect(body).toMatchObject({ precioCompra: 30, precioVenta: 60, nombre: producto.nombre });
+  });
+
   test("guardar y quitar un precio override en una lista", async () => {
     const lista = await request(app)
       .post("/api/listas-precio")
@@ -82,6 +117,13 @@ describe("Listas de precio", () => {
     await request(app).post("/api/listas-precio").set("Authorization", `Bearer ${admin.token}`).send({ nombre: "Mayorista" });
     const dup = await request(app).post("/api/listas-precio").set("Authorization", `Bearer ${admin.token}`).send({ nombre: "Mayorista" });
     expect(dup.status).toBe(409);
+  });
+
+  test("reserva el nombre de la lista pública para los precios del catálogo", async () => {
+    const auth = { Authorization: `Bearer ${admin.token}` };
+    const lista = await prisma.listaPrecio.create({ data: { nombre: "Mayorista" } });
+    await request(app).post("/api/listas-precio").set(auth).send({ nombre: "Lista Publico" }).expect(400);
+    await request(app).put(`/api/listas-precio/${lista.id}`).set(auth).send({ nombre: "LISTA  PÚBLICO" }).expect(400);
   });
 
   test("eliminar una lista sin precios ni historial la borra de verdad", async () => {

@@ -6,7 +6,7 @@ const NEGOCIO_ID = 1;
 const DOCUMENTOS_VENTA = ["interno"];
 const POR_DEFECTO = {
   nombre: "Mi Negocio", rut: null, giro: null, direccion: null, telefono: null, email: null, mensajeTicket: null,
-  venderSinStock: false, agruparProductosCaja: true, documentoVentaDefecto: "interno", descuentoMaximoCaja: 100,
+  venderSinStock: false, agruparProductosCaja: true, documentoVentaDefecto: "interno", descuentoMaximoCaja: 70,
 };
 
 // Texto vacío → null (campo opcional sin valor).

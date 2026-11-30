@@ -11,8 +11,8 @@ import { SYSTEM_NAME } from "@/lib/branding";
 import UserMenu from "./UserMenu";
 import ThemeToggle from "./ThemeToggle";
 
-const directPaths: readonly string[] = ["/dashboard", "/caja"];
-const shortcutPaths: readonly string[] = [...directPaths, "/precios", "/productos"];
+const directPaths: readonly string[] = ["/dashboard", "/caja", "/precios"];
+const shortcutPaths: readonly string[] = [...directPaths, "/productos"];
 const alphabeticalOrder = new Intl.Collator("es-CL");
 const compareLabels = (a: { label: string }, b: { label: string }) => alphabeticalOrder.compare(a.label, b.label);
 

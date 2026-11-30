@@ -7,7 +7,7 @@ export interface Caja {
   nombre: string;
   principal: boolean;
   activa: boolean;
-  turnoAbierto: { id: string; nombre: string; montoInicial: number } | null;
+  turnoAbierto: { id: string; nombre: string; tipoTurnoId: string; montoInicial: number } | null;
 }
 
 export type CajaInput = Pick<Caja, "nombre" | "activa">;
@@ -65,5 +65,7 @@ export interface TurnoCaja {
 }
 
 export type TipoTurnoInput = { nombre: string; activo?: boolean };
-export type AbrirTurnoInput = { tipoTurnoId: string; cajaId: string; montoInicial: number };
+type DatosTurnoInput = { tipoTurnoId: string; montoInicial: number };
+export type AbrirTurnoInput = DatosTurnoInput & { cajaId: string };
+export type EditarTurnoInput = DatosTurnoInput & { anterior: DatosTurnoInput };
 export type CerrarTurnoInput = { montoContado: number; notas?: string };

@@ -54,6 +54,76 @@ describe("Ficha de producto", () => {
     expect(body.codigoBarras).toMatch(/^20\d{11}$/);
     expect(body).not.toHaveProperty("sku");
   });
+
+  test("conserva el precio público y guarda los precios iniciales en las listas adicionales indicadas", async () => {
+    const { token } = await crearUsuario({ rol: "admin" });
+    const auth = { Authorization: `Bearer ${token}` };
+    const existente = await crearProducto({ precioVenta: 800 });
+    const unidad = await prisma.unidad.create({ data: { nombre: "Caja" } });
+    const [mayorista, convenios] = await Promise.all([
+      prisma.listaPrecio.create({ data: { nombre: "Mayorista" } }),
+      prisma.listaPrecio.create({ data: { nombre: "Convenios" } }),
+    ]);
+    const { body: producto } = await request(app).post("/api/productos").set(auth)
+      .send({
+        nombre: "Nuevo con precios", unidadId: unidad.id, precioVenta: 1200,
+        preciosListas: [{ listaPrecioId: mayorista.id, precio: 900.50 }],
+      }).expect(201);
+
+    const { body: catalogo } = await request(app).get("/api/productos").set(auth).expect(200);
+    expect(catalogo).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: existente.id, precioVenta: 800 }),
+      expect.objectContaining({ id: producto.id, precioVenta: 1200 }),
+    ]));
+    const { body: precios } = await request(app).get(`/api/listas-precio/${mayorista.id}/precios`).set(auth).expect(200);
+    expect(precios).toMatchObject([{ productoId: producto.id, precio: 900.50 }]);
+    const { body: sinPrecioPropio } = await request(app).get(`/api/listas-precio/${convenios.id}/precios`).set(auth).expect(200);
+    expect(sinPrecioPropio).toEqual([]);
+    const { body: historial } = await request(app)
+      .get(`/api/listas-precio/${mayorista.id}/precios/${producto.id}/historial`).set(auth).expect(200);
+    expect(historial).toMatchObject([{ precioAnterior: null, precioNuevo: 900.50 }]);
+  });
+
+  test("rechaza precios duplicados o para listas inactivas sin crear el producto", async () => {
+    const { token } = await crearUsuario({ rol: "admin" });
+    const auth = { Authorization: `Bearer ${token}` };
+    const unidad = await prisma.unidad.create({ data: { nombre: "Caja" } });
+    const activa = await prisma.listaPrecio.create({ data: { nombre: "Mayorista" } });
+    const inactiva = await prisma.listaPrecio.create({ data: { nombre: "Antigua", activo: false } });
+    const ficha = { nombre: "Producto con lista inválida", unidadId: unidad.id, precioVenta: 1200 };
+    const precio = { listaPrecioId: activa.id, precio: 1000 };
+    await request(app).post("/api/productos").set(auth)
+      .send({ ...ficha, preciosListas: [precio, precio] }).expect(400);
+    await request(app).post("/api/productos").set(auth)
+      .send({ ...ficha, preciosListas: [precio, { listaPrecioId: inactiva.id, precio: 900 }] }).expect(409);
+    expect(await prisma.producto.count({ where: { nombre: ficha.nombre } })).toBe(0);
+    expect(await prisma.precioLista.count()).toBe(0);
+  });
+
+  test("muestra las existencias por bodega, incluso con saldo cero o en una bodega inactiva", async () => {
+    const { token } = await crearUsuario();
+    const auth = { Authorization: `Bearer ${token}` };
+    const producto = await crearProducto({ stock: -2 });
+    const secundaria = await prisma.bodega.create({ data: { nombre: "Anexo", activo: false } });
+    const vacia = await prisma.bodega.create({ data: { nombre: "Depósito" } });
+    await prisma.stockBodega.createMany({ data: [
+      { productoId: producto.id, bodegaId: secundaria.id, cantidad: 7 },
+      { productoId: producto.id, bodegaId: vacia.id, cantidad: 0 },
+    ] });
+
+    const detalle = `/api/productos/${producto.id}/stock-por-bodega`;
+    await request(app).get(detalle).expect(401);
+    const { body: filas } = await request(app).get(detalle).set(auth).expect(200);
+    expect(filas).toMatchObject([
+      { cantidad: -2, bodega: { principal: true, activo: true } },
+      { cantidad: 7, bodega: { id: secundaria.id, nombre: "Anexo", activo: false } },
+      { cantidad: 0, bodega: { id: vacia.id, nombre: "Depósito", activo: true } },
+    ]);
+
+    const { body: ficha } = await request(app).get(`/api/productos/${producto.id}`).set(auth).expect(200);
+    expect(filas.reduce((total, fila) => total + fila.cantidad, 0)).toBe(ficha.stock);
+    await request(app).get("/api/productos/no-existe/stock-por-bodega").set(auth).expect(404);
+  });
 });
 
 describe("Productos: eliminar", () => {

@@ -1,3 +1,11 @@
+import { normalizeSearch } from "../lib/search";
+
+export const NOMBRE_LISTA_PUBLICO = "Lista Publico";
+
+export function nombreListaVisible(nombre: string) {
+  return normalizeSearch(nombre).replace(/\s+/g, " ") === "lista publico" ? `${nombre} (lista guardada)` : nombre;
+}
+
 export interface ListaPrecio {
   id: string;
   nombre: string;

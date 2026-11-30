@@ -27,6 +27,10 @@ export const ventasApi = {
     return api.get<Venta[]>(`/ventas${query ? `?${query}` : ""}`);
   },
   obtener: (id: string) => api.get<Venta>(`/ventas/${id}`),
+  listarCaja: (cajaId: string, pagina: number, folio: string) => api.get<{ total: number; porPagina: number; filas: Venta[] }>(
+    `/ventas/caja/${cajaId}?${new URLSearchParams({ pagina: String(pagina), folio })}`,
+  ),
   crear: (data: VentaInput) => api.post<Venta>("/ventas", data),
   devolver: (id: string, data: DevolucionInput) => api.post<Devolucion>(`/ventas/${id}/devolucion`, data),
+  anular: (id: string, data: { turnoCajaId: string; claveIdempotencia: string }) => api.post<Devolucion>(`/ventas/${id}/anular`, data),
 };

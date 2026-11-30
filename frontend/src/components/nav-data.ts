@@ -1,6 +1,6 @@
 import {
   LayoutDashboard, ShoppingCart, Clock, Package, Boxes, ArrowLeftRight, Tag, Users, Truck, Receipt, ClipboardList, PackageSearch,
-  ShieldCheck, Users2, Tags, IdCard, ListTree, LineChart, Warehouse, History, Ruler, Settings2, Wrench, ClipboardCheck, Banknote, TriangleAlert,
+  ShieldCheck, Users2, Tags, IdCard, LineChart, Warehouse, History, Ruler, Settings2, Wrench, ClipboardCheck, Banknote, TriangleAlert,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { Seccion, Usuario } from "@/types/auth";
@@ -51,8 +51,7 @@ export const navGroups = [
     icon: Settings2,
     items: [
       { to: "/productos", seccion: "productos", label: "Productos", icon: Package, description: "Crea y organiza el catálogo de productos." },
-      { to: "/precios", seccion: "precios", label: "Precios", icon: Tag, description: "Define precios de venta y costos." },
-      { to: "/listas-precio", seccion: "precios", label: "Listas de precios", icon: ListTree, description: "Precios especiales para grupos de clientes." },
+      { to: "/precios", seccion: "precios", label: "Lista de precios", icon: Tag, description: "Consulta y actualiza los precios de tus productos." },
       { to: "/clientes", seccion: "clientes", label: "Clientes", icon: Users, description: "Datos de contacto y condiciones de tus clientes." },
       { to: "/proveedores", seccion: "proveedores", label: "Proveedores", icon: Truck, description: "Administra a quienes te abastecen." },
       { to: "/categorias", adminOnly: true, label: "Categorías", icon: Tags, description: "Agrupa los productos por categoría." },

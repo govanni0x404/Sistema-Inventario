@@ -14,6 +14,7 @@ router.get("/actual", operarTurno, asyncHandler(controller.actual));
 router.get("/", listarTurnos, asyncHandler(controller.listar));
 router.get("/:id", operarTurno, asyncHandler(controller.obtener));
 router.post("/", operarTurno, asyncHandler(controller.abrir));
+router.put("/:id", operarTurno, asyncHandler(controller.editar));
 router.post("/:id/cerrar", operarTurno, asyncHandler(controller.cerrar));
 
 module.exports = router;

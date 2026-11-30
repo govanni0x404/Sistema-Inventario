@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronDown, Plus, UserRound, X } from "lucide-react";
+import { ChevronDown, Pencil, Plus, UserRound, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -7,14 +7,14 @@ import { matchesSearch, normalizeSearch } from "@/lib/search";
 import type { Cliente } from "@/types/cliente";
 import ClienteDialog from "./ClienteDialog";
 
-export default function CajaCliente({ clientes, clienteId, seleccionar, creado, puedeCrear }: {
+export default function CajaCliente({ clientes, clienteId, seleccionar, guardado, puedeGestionar }: {
   clientes: Cliente[];
   clienteId: string;
   seleccionar: (id: string) => void;
-  creado: (cliente: Cliente) => void;
-  puedeCrear: boolean;
+  guardado: (cliente: Cliente) => void;
+  puedeGestionar: boolean;
 }) {
-  const [modal, setModal] = useState<"seleccionar" | "crear" | null>(null);
+  const [modal, setModal] = useState<"seleccionar" | "crear" | "editar" | null>(null);
   const [consulta, setConsulta] = useState("");
   const cliente = clientes.find((item) => item.id === clienteId);
   const candidatos = clientes.filter((item) => matchesSearch(normalizeSearch(consulta), [item.nombre, item.telefono, item.email]));
@@ -28,6 +28,8 @@ export default function CajaCliente({ clientes, clienteId, seleccionar, creado, 
           <span className="min-w-0 flex-1 truncate text-left">{cliente?.nombre ?? "Cliente general"}</span>
           <ChevronDown size={14} aria-hidden="true" />
         </Button>
+        {cliente && puedeGestionar && <Button type="button" variant="outline" size="icon" aria-label="Editar cliente seleccionado" title="Editar cliente"
+          onClick={() => setModal("editar")}><Pencil size={16} className="text-primary" /></Button>}
         {clienteId && <Button type="button" variant="outline" size="icon" aria-label="Quitar cliente seleccionado" onClick={() => seleccionar("")}><X size={16} /></Button>}
       </div>
       <Dialog open={modal === "seleccionar"} onOpenChange={(open) => !open && setModal(null)}>
@@ -38,7 +40,7 @@ export default function CajaCliente({ clientes, clienteId, seleccionar, creado, 
           </DialogHeader>
           <div className="flex flex-wrap gap-2">
             <Input autoFocus aria-label="Buscar cliente" className="min-w-40 flex-1" value={consulta} onChange={(event) => setConsulta(event.target.value)} />
-            {puedeCrear && <Button type="button" onClick={() => setModal("crear")}><Plus size={16} /> Nuevo cliente</Button>}
+            {puedeGestionar && <Button type="button" onClick={() => setModal("crear")}><Plus size={16} /> Nuevo cliente</Button>}
           </div>
           <ul className="max-h-[45dvh] divide-y overflow-y-auto rounded-lg border">
             {candidatos.map((item) => (
@@ -53,7 +55,8 @@ export default function CajaCliente({ clientes, clienteId, seleccionar, creado, 
           </ul>
         </DialogContent>
       </Dialog>
-      {modal === "crear" && <ClienteDialog cerrar={() => setModal("seleccionar")} guardado={(item) => { creado(item); setModal(null); }} />}
+      {(modal === "crear" || modal === "editar") && <ClienteDialog cliente={modal === "editar" ? cliente : undefined}
+        cerrar={() => setModal(modal === "crear" ? "seleccionar" : null)} guardado={(item) => { guardado(item); setModal(null); }} />}
     </div>
   );
 }

@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent, PropsWithChildren } from "react";
 import { toast } from "sonner";
-import { Banknote, CheckCircle2, ChevronDown, CircleAlert, ClipboardList, Clock, CreditCard, Gift, Inbox, Landmark, LogOut, Pencil, Plus, Printer, Receipt, RefreshCw, Send, Settings2, ShoppingBag, WalletCards, X } from "lucide-react";
+import { ArrowDownUp, Banknote, CheckCircle2, CircleAlert, ClipboardList, Clock, CreditCard, Gift, Inbox, Landmark, LogOut, PackageOpen, Pencil, Plus, Printer, Receipt, RefreshCw, Send, Settings2, ShoppingBag, Undo2, WalletCards, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { cotizacionesApi, type Cotizacion } from "@/api/cotizaciones";
+import { creditosApi } from "@/api/creditos";
+import { cajasApi } from "@/api/cajas";
 import CotizarDialog from "@/components/CotizarDialog";
+import CajaCreditosDialog from "@/components/CajaCreditosDialog";
+import CajaPreventasDialog from "@/components/CajaPreventasDialog";
+import CajaVentasPanel from "@/components/CajaVentasPanel";
 import { idOperacion as nuevaClaveVenta } from "@/lib/idOperacion";
 import { productosApi } from "../api/productos";
 import { clientesApi } from "../api/clientes";
@@ -16,11 +21,11 @@ import { listasPrecioApi } from "../api/listasPrecio";
 import { ApiError } from "../api/client";
 import type { Producto } from "../types/producto";
 import type { Cliente } from "../types/cliente";
-import { ETIQUETAS_PAGO, type MetodoPago, type Venta, type VentaInput } from "../types/venta";
+import { ETIQUETAS_PAGO, type Venta, type VentaInput } from "../types/venta";
 import { DOCUMENTOS_VENTA, nombreDocumento, type DocumentoVenta } from "../types/negocio";
 import type { TurnoCaja } from "../types/turno";
 import type { VentaEnEspera } from "../types/ventaEnEspera";
-import type { ListaPrecio } from "../types/listaPrecio";
+import { NOMBRE_LISTA_PUBLICO, nombreListaVisible, type ListaPrecio } from "../types/listaPrecio";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -41,7 +46,7 @@ import { folioComprobante, printTicket } from "../lib/printTicket";
 import { useNegocio } from "../context/NegocioContext";
 import { useAuth } from "../context/AuthContext";
 import { tieneAcceso } from "../components/nav-data";
-import { aCentavos, aPesosEnteros, LOCALE, moneyCaja as money, montoInput, pesosACentavos, pisoPesosEnteros } from "../lib/format";
+import { aCentavos, aPesosEnteros, LOCALE, moneyCaja as money, montoInput, pisoPesosEnteros } from "../lib/format";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { matchesSearch, normalizeSearch } from "../lib/search";
 
@@ -49,8 +54,11 @@ import { matchesSearch, normalizeSearch } from "../lib/search";
 type CartItem = { id: string; productoId: string; nombre: string; precioBase: number; cantidad: number; descuento: number;
   cotizado?: { precio: number; gravado: boolean; codigo: string | null } };
 
-const METODOS = ["efectivo", "debito", "credito", "transferencia", "cortesia"] as const;
+const METODOS_COBRO = ["efectivo", "debito", "credito", "transferencia"] as const;
+const METODOS = [...METODOS_COBRO, "fiado", "cortesia"] as const;
+type MedioCobro = (typeof METODOS_COBRO)[number];
 type MedioCaja = (typeof METODOS)[number];
+type PagoCaja = { metodoPago: MedioCobro; monto: number; recibido: number };
 const LISTA_BASE = "__base__";
 const SIN_OVERRIDES: Record<string, number> = {};
 const CLAVE_CAJA = "inventario_caja_actual";
@@ -63,9 +71,16 @@ const ESTILO_METODO: Record<MedioCaja, { icono: LucideIcon; chip: string; activo
   debito: { icono: CreditCard, chip: "bg-info/15 text-info", activo: "border-info bg-info/10 ring-info/35", hover: "hover:border-info/50 hover:bg-info/5" },
   credito: { icono: WalletCards, chip: "bg-brand-2/15 text-brand-2", activo: "border-brand-2 bg-brand-2/10 ring-brand-2/35", hover: "hover:border-brand-2/50 hover:bg-brand-2/5" },
   transferencia: { icono: Landmark, chip: "bg-primary/15 text-primary", activo: "border-primary bg-primary/10 ring-primary/35", hover: "hover:border-primary/50 hover:bg-primary/5" },
+  fiado: { icono: ClipboardList, chip: "bg-info/15 text-info", activo: "border-info bg-info/10 ring-info/35", hover: "hover:border-info/50 hover:bg-info/5" },
   cortesia: { icono: Gift, chip: "bg-warning/15 text-warning", activo: "border-warning bg-warning/10 ring-warning/35", hover: "hover:border-warning/50 hover:bg-warning/5" },
 };
-const etiquetaMetodo = (metodo: MedioCaja) => metodo === "cortesia" ? "Cortesía" : ETIQUETAS_PAGO[metodo];
+const etiquetaMetodo = (metodo: MedioCaja) => metodo === "cortesia" ? "Cortesía" : metodo === "fiado" ? "Crédito" : metodo === "credito" ? "Tarjeta de crédito" : ETIQUETAS_PAGO[metodo];
+
+const estiloOpcion = "h-auto min-h-20 justify-start gap-2.5 whitespace-normal rounded-xl px-3 py-2.5 text-left leading-tight shadow-sm";
+
+function ContenidoOpcion({ icono: Icono, color, children }: PropsWithChildren<{ icono: LucideIcon; color: string }>) {
+  return <><span className={cn("grid size-9 shrink-0 place-items-center rounded-lg", color)} aria-hidden="true"><Icono size={19} /></span><span>{children}</span></>;
+}
 
 function CajaLayout({ children, operativa = false, titulo = "Caja" }: PropsWithChildren<{ operativa?: boolean; titulo?: string }>) {
   return (
@@ -93,29 +108,35 @@ export default function CajaPage() {
   const [vistaCompacta, setVistaCompacta] = useState<"productos" | "pago">("productos");
   const [carrito, setCarrito] = useState<CartItem[]>([]);
   const [clienteId, setClienteId] = useState("");
-  const [pagos, setPagos] = useState<{ metodoPago: MetodoPago; monto: number }[]>([]);
+  const [pagos, setPagos] = useState<PagoCaja[]>([]);
   const [medio, setMedio] = useState<MedioCaja>("efectivo");
   const [montoPago, setMontoPago] = useState("");
   const cortesia = medio === "cortesia";
+  const fiado = medio === "fiado";
   const [motivoCortesia, setMotivoCortesia] = useState("");
-  const [montoRecibido, setMontoRecibido] = useState("");
-  const [pagoExacto, setPagoExacto] = useState(false);
   const [cobrando, setCobrando] = useState(false);
   const cobrandoRef = useRef(false);
   const intentoVenta = useRef<{ firma: string; clave: string } | null>(null);
   const [descuentoTicket, setDescuentoTicket] = useState(0);
   const [descuentoEditado, setDescuentoEditado] = useState<{ lineaId?: string } | null>(null);
+  const [productoPorQuitar, setProductoPorQuitar] = useState<{ id: string; nombre: string } | null>(null);
   const [documento, setDocumento] = useState<DocumentoVenta | null>(null);
-  const [confirmarAnulacion, setConfirmarAnulacion] = useState(false);
+  const [confirmarQuitarCotizacion, setConfirmarQuitarCotizacion] = useState(false);
   const [turno, setTurno] = useState<TurnoCaja | null | undefined>(undefined);
   const [turnoError, setTurnoError] = useState<string | null>(null);
   const [mostrarCierre, setMostrarCierre] = useState(false);
   const [comprobante, setComprobante] = useState<{ venta: Venta; vuelto: number } | null>(null);
+  const [mostrarCreditos, setMostrarCreditos] = useState(false);
+  const [mostrarPreventas, setMostrarPreventas] = useState(false);
+  const [panelVentas, setPanelVentas] = useState<"reimprimir" | "anular" | null>(null);
+  const [recargaCredito, setRecargaCredito] = useState(0);
+  const [resumenCredito, setResumenCredito] = useState<{ clave: string; disponible?: number; error?: string }>();
+  const [abriendoGaveta, setAbriendoGaveta] = useState(false);
   const { negocio } = useNegocio();
   const tipoDocumento = documento ?? negocio.documentoVentaDefecto ?? "interno";
   const permiteSinStock = modoCotizar || negocio.venderSinStock;
   const agruparProductos = negocio.agruparProductosCaja ?? true;
-  const porcentajeMaximo = negocio.descuentoMaximoCaja ?? 100;
+  const porcentajeMaximo = negocio.descuentoMaximoCaja ?? 70;
   const { usuario } = useAuth();
   const [mostrarEspera, setMostrarEspera] = useState(false);
   const [movimientoCaja, setMovimientoCaja] = useState<"ingreso" | "retiro" | null>(null);
@@ -250,16 +271,32 @@ export default function CajaPage() {
     setQ("");
   }, [agruparProductos, carrito, permiteSinStock, cantidadPorProducto]);
 
-  const changeQty = useCallback((id: string, delta: number) => {
+  const changeQty = useCallback((id: string, cantidad: number) => {
     const item = cart.find((c) => c.id === id);
-    if (!item) return;
-    const cantidad = item.cantidad + delta;
-    if (cantidad < 1 || (delta > 0 && cantidad > item.stockMax)) return;
+    if (!item || cantidad === item.cantidad) return;
+    if (!Number.isSafeInteger(cantidad) || cantidad < 1 || cantidad > MAX_CANTIDAD) {
+      toast.error("Ingresa una cantidad entera mayor que cero y dentro del rango permitido.");
+      return;
+    }
+    if (cantidad > item.cantidad && cantidad > item.stockMax) {
+      toast.error(`Solo hay ${item.stockMax} unidades disponibles de ${item.nombre}.`);
+      return;
+    }
     const descuento = Math.min(item.descuentoEnCentavos, pisoPesosEnteros(Math.floor(aCentavos(item.precio) * cantidad * porcentajeMaximo / 100))) / 100;
     setCarrito((actual) => actual.map((c) => c.id === id ? { ...c, cantidad, descuento } : c));
   }, [cart, porcentajeMaximo]);
-  const removeItem = useCallback((id: string) => setCarrito((actual) => actual.filter((c) => c.id !== id)), []);
+  const pedirQuitar = useCallback((id: string) => {
+    const producto = carrito.find((item) => item.id === id);
+    if (producto) setProductoPorQuitar({ id, nombre: producto.nombre });
+  }, [carrito]);
   const editarDescuentoLinea = useCallback((lineaId: string) => setDescuentoEditado({ lineaId }), []);
+  const guardarCliente = useCallback((cliente: Cliente) => {
+    setClientes((actual) => actual.some((item) => item.id === cliente.id)
+      ? actual.map((item) => item.id === cliente.id ? cliente : item)
+      : [...actual, cliente]);
+    setClienteId(cliente.id);
+    setRecargaCredito((n) => n + 1);
+  }, []);
 
   const totales = useMemo(() => {
     const brutoEnCentavos = cart.reduce((s, c) => s + c.brutoEnCentavos, 0);
@@ -286,35 +323,53 @@ export default function CajaPage() {
   const descuentoAcumulado = descuentoItemsEnCentavos + descuentoTicketEnCentavos;
   const sumaPagos = pagos.reduce((suma, pago) => suma + pago.monto, 0);
   const saldo = totalEnCentavos - sumaPagos;
-  const montoPagoDecimal = montoPago !== "" && !Number.isInteger(Number(montoPago));
-  const montoPropuesto = montoPago === "" ? saldo : montoPagoDecimal ? Number.NaN : pesosACentavos(Number(montoPago));
+  const claveCredito = `${clienteId}:${recargaCredito}`;
+  const creditoActual = resumenCredito?.clave === claveCredito ? resumenCredito : undefined;
+  const creditoInsuficiente = creditoActual?.disponible !== undefined && totalEnCentavos > aCentavos(creditoActual.disponible);
+  const puedeVenderACredito = !!clienteId && creditoActual?.disponible !== undefined && !creditoInsuficiente && totalEnCentavos > 0;
+  const montoPropuesto = Number(montoPago) * 100;
+  const montoValido = Number.isSafeInteger(montoPropuesto) && Number.isInteger(Number(montoPago)) && montoPropuesto > 0;
+  const metodoUsado = (metodo: MedioCaja) => pagos.some((pago) => pago.metodoPago === metodo);
+  const puedeAgregar = saldo > 0 && !metodoUsado(medio) && montoValido && (medio === "efectivo" || montoPropuesto <= saldo);
+  const efectivoDirecto = medio === "efectivo" && puedeAgregar && montoPropuesto >= saldo;
   const errorPago = totalEnCentavos <= 0 ? "El total debe ser mayor que cero. Usa cortesía si corresponde."
     : saldo < 0 ? "Los pagos superan el total. Quita un pago para corregirlo."
-    : saldo > 0 ? `Falta agregar ${money(saldo / 100)} al pago.`
+    : saldo > 0 && !efectivoDirecto ? `Falta agregar ${money(saldo / 100)} al pago.`
     : null;
   const stockValido = cart.every((c) => c.cantidad <= c.stockMax && (!cotizacion || porId.has(c.productoId)));
 
-  const montoEfectivoVenta = (pagos.find((p) => p.metodoPago === "efectivo")?.monto ?? 0) / 100;
-  const recibido = pagoExacto ? montoInput(montoEfectivoVenta) : montoRecibido;
-  const diferenciaEfectivo = pesosACentavos(Number(recibido)) - aCentavos(montoEfectivoVenta);
-  const efectivoInsuficiente = !cortesia && montoEfectivoVenta > 0 && recibido !== "" && diferenciaEfectivo < 0;
+  useEffect(() => {
+    if (!fiado || !clienteId) return;
+    let vigente = true;
+    creditosApi.resumen(clienteId).then(({ disponible }) => {
+      if (vigente) setResumenCredito({ clave: claveCredito, disponible });
+    }).catch(() => {
+      if (vigente) setResumenCredito({ clave: claveCredito, error: "No se pudo consultar el crédito disponible." });
+    });
+    return () => { vigente = false; };
+  }, [fiado, clienteId, claveCredito]);
+
+  const pagoEfectivo = pagos.find((pago) => pago.metodoPago === "efectivo");
+  const vuelto = pagoEfectivo ? (pagoEfectivo.recibido - pagoEfectivo.monto) / 100 : 0;
+
+  const medioBloqueado = (metodo: MedioCaja) => metodoUsado(metodo) ||
+    (pagos.length > 0 && (metodo === "cortesia" || metodo === "fiado"));
 
   const elegirMedio = (metodo: MedioCaja) => {
-    if (cotizacion && metodo === "cortesia") return;
+    if (medioBloqueado(metodo) || (cotizacion && metodo === "cortesia")) return;
     setMedio(metodo);
     setMontoPago("");
-    // En cortesía no se cobra: se limpian los pagos agregados para no mostrar ni enviar montos obsoletos.
-    if (metodo === "cortesia") {
-      setPagos([]);
-      setMontoRecibido("");
-      setPagoExacto(false);
-    }
   };
 
-  const agregarPago = () => {
-    if (medio === "cortesia" || !Number.isFinite(montoPropuesto) || montoPropuesto <= 0 || montoPropuesto > saldo) return;
-    const montoAnterior = pagos.find((p) => p.metodoPago === medio)?.monto ?? 0;
-    setPagos([...pagos.filter((p) => p.metodoPago !== medio), { metodoPago: medio, monto: montoAnterior + montoPropuesto }]);
+  const agregarPago = (exacto = false) => {
+    if (medio === "cortesia" || medio === "fiado" || metodoUsado(medio) || saldo <= 0 || (!exacto && !puedeAgregar)) return;
+    const recibido = exacto ? saldo : montoPropuesto;
+    const monto = Math.min(recibido, saldo);
+    setPagos((actual) => actual.some((pago) => pago.metodoPago === medio) ? actual : [...actual, { metodoPago: medio, monto, recibido }]);
+    if (monto < saldo) {
+      const siguiente = METODOS_COBRO.find((metodo) => metodo !== medio && !metodoUsado(metodo));
+      if (siguiente) setMedio(siguiente);
+    }
     setMontoPago("");
   };
 
@@ -330,8 +385,6 @@ export default function CajaPage() {
     setDescuentoTicket(0);
     setDocumento(null);
     setMotivoCortesia("");
-    setMontoRecibido("");
-    setPagoExacto(false);
     setQ("");
   }, []);
 
@@ -480,6 +533,8 @@ export default function CajaPage() {
       setDescuentoTicket(aPesosEnteros(aCentavos(v.descuento)));
       setDocumento(v.tipoDocumento ?? null);
       setMostrarEspera(false);
+      setPestanaCaja("pago");
+      setVistaCompacta("productos");
       if (ajustada) toast.warning("El ticket se ajustó al stock disponible en caja.");
       toast.success("Venta recuperada");
       await cargar();
@@ -489,15 +544,17 @@ export default function CajaPage() {
   };
 
   const cobrar = async () => {
-    if (modoCotizar || !turno || cotizacionSolicitada || cobrandoRef.current || cart.length === 0 || listaCargando || listaError || !stockValido || efectivoInsuficiente) return;
+    if (modoCotizar || !turno || cotizacionSolicitada || cobrandoRef.current || cart.length === 0 || listaCargando || listaError || !stockValido) return;
     if (cortesia) {
       if (!motivoCortesia.trim()) {
         toast.error("Indica el motivo de la cortesía");
         return;
       }
-    } else if (errorPago) {
+    } else if (fiado ? !puedeVenderACredito : errorPago) {
       return;
     }
+    const pagosVenta = efectivoDirecto ? [...pagos, { metodoPago: "efectivo" as const, monto: saldo, recibido: montoPropuesto }] : pagos;
+    const vueltoVenta = efectivoDirecto ? (montoPropuesto - saldo) / 100 : vuelto;
     const data: VentaInput = {
       turnoCajaId: turno.id,
       clienteId: clienteId || null,
@@ -505,8 +562,9 @@ export default function CajaPage() {
       listaPrecioId: listaPrecioId || null,
       tipoDocumento,
       esCortesia: cortesia,
+      esFiado: fiado,
       motivoCortesia: cortesia ? motivoCortesia.trim() : undefined,
-      pagos: cortesia ? undefined : pagos.map((p) => ({ metodoPago: p.metodoPago, monto: p.monto / 100 })),
+      pagos: cortesia || fiado ? undefined : pagosVenta.map((p) => ({ metodoPago: p.metodoPago, monto: p.monto / 100 })),
       descuento: descuentoTicketNum,
       items: cart.map((c) => ({ productoId: c.productoId, cantidad: c.cantidad, descuento: c.descuento })),
     };
@@ -516,14 +574,15 @@ export default function CajaPage() {
     setCobrando(true);
     try {
       const venta = await ventasApi.crear({ ...data, claveIdempotencia: intentoVenta.current.clave });
-      const cambio = !cortesia && montoEfectivoVenta > 0 ? diferenciaEfectivo : 0;
       resetCompleto();
-      toast.success(cortesia ? "Cortesía registrada" : "Venta registrada");
-      setComprobante({ venta, vuelto: Math.max(0, cambio) / 100 });
+      toast.success(cortesia ? "Cortesía registrada" : fiado ? "Venta a crédito registrada" : "Venta registrada");
+      if (fiado) setRecargaCredito((n) => n + 1);
+      setComprobante({ venta, vuelto: vueltoVenta });
       await cargar();
     } catch (e) {
       if (e instanceof ApiError && e.status < 500) {
         toast.error(e.message);
+        if (fiado) setRecargaCredito((n) => n + 1);
         await cargar();
         await cargarTurno();
       } else {
@@ -534,6 +593,17 @@ export default function CajaPage() {
       setCobrando(false);
     }
   };
+
+  async function abrirGaveta() {
+    if (!turno || abriendoGaveta) return;
+    setAbriendoGaveta(true);
+    try {
+      await cajasApi.abrirGaveta(turno.id);
+      toast.success("Orden enviada a la impresora");
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : "No se pudo enviar la orden a la impresora");
+    } finally { setAbriendoGaveta(false); }
+  }
 
   if (loadError && !comprobante) {
     return (
@@ -598,21 +668,10 @@ export default function CajaPage() {
       {cotizacion ? (
         <div className="mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/10 px-3 py-2 text-sm">
           <p><strong>Cotización #{cotizacion.folio}</strong> · {cotizacion.clienteNombre} · {money(cotizacion.total)}</p>
-          <Button type="button" size="sm" variant="outline" disabled={bloqueada} onClick={() => setConfirmarAnulacion(true)}>Quitar cotización de caja</Button>
+          <Button type="button" size="sm" variant="outline" disabled={bloqueada} onClick={() => setConfirmarQuitarCotizacion(true)}>Quitar cotización de caja</Button>
           {!stockValido && <p className="basis-full text-destructive">Revisa la disponibilidad de los productos antes de cobrar.</p>}
         </div>
-      ) : (
-        <div role="group" aria-label="Acciones rápidas de caja" className="mb-2 flex shrink-0 flex-wrap gap-1.5">
-          {!modoCotizar && <Button variant="outline" size="sm" disabled={bloqueada} onClick={() => setMostrarEspera(true)}>
-            <Inbox size={15} /> En espera <kbd className="hidden text-xs text-muted-foreground sm:inline">F4</kbd>
-          </Button>}
-          <Button variant="outline" size="sm" disabled={!puedeCotizar} onClick={() => setMostrarCotizar(true)}
-            title={!clienteId ? "Selecciona un cliente para cotizar" : undefined}>
-            <ClipboardList size={15} /> Cotizar <kbd className="hidden text-xs text-muted-foreground sm:inline">F6</kbd>
-          </Button>
-          {!modoCotizar && !cart.length && <Button asChild variant="ghost" size="sm"><Link to="/cotizaciones">Ver cotizaciones</Link></Button>}
-        </div>
-      )}
+      ) : null}
       <div role="group" aria-label="Vista de caja" className="mb-2 grid shrink-0 grid-cols-2 gap-2 xl:hidden">
         <Button type="button" size="sm" variant={vistaCompacta === "productos" ? "default" : "outline"}
           aria-pressed={vistaCompacta === "productos"} onClick={() => setVistaCompacta("productos")}>Productos</Button>
@@ -629,8 +688,8 @@ export default function CajaPage() {
               onValueChange={(v) => { setPreciosLista(null); setListaPrecioId(v === LISTA_BASE ? "" : v); }}>
               <SelectTrigger aria-label="Lista de precios" className="w-full bg-card data-[size=default]:h-11"><SelectValue /></SelectTrigger>
               <SelectContent>
-                <SelectItem value={LISTA_BASE}>Lista de precios base</SelectItem>
-                {listas.map((lista) => <SelectItem key={lista.id} value={lista.id}>{lista.nombre}</SelectItem>)}
+                <SelectItem value={LISTA_BASE}>{NOMBRE_LISTA_PUBLICO}</SelectItem>
+                {listas.map((lista) => <SelectItem key={lista.id} value={lista.id}>{nombreListaVisible(lista.nombre)}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>}
@@ -644,7 +703,7 @@ export default function CajaPage() {
 
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border bg-card shadow-card">
             <CajaGrilla filas={cart} bloqueada={bloqueada || Boolean(cotizacion) || listaCargando || listaError}
-              cambiarCantidad={changeQty} descuentosActivos={porcentajeMaximo > 0} editarDescuento={editarDescuentoLinea} quitar={removeItem} />
+              cambiarCantidad={changeQty} descuentosActivos={porcentajeMaximo > 0} editarDescuento={editarDescuentoLinea} quitar={pedirQuitar} />
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t bg-secondary/50 px-3 py-2 sm:px-4">
               {!modoCotizar && <div className="flex items-center gap-2.5">
                 <span className="grid size-9 place-items-center rounded-lg bg-primary/10 text-primary" aria-hidden="true"><Receipt size={18} /></span>
@@ -656,8 +715,8 @@ export default function CajaPage() {
                   </Select>
                 </div>
               </div>}
-              <div className="flex flex-wrap items-center gap-3">
-                <div className={cn("text-left sm:text-right", !modoCotizar && "xl:hidden")}>
+              <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
+                <div className="text-right">
                   <p className="text-xs text-muted-foreground">{modoCotizar ? "Total cotizado" : cortesia ? "Total a cobrar" : "Total de la venta"}</p>
                   <p className="money font-display text-2xl font-bold leading-tight tabular-nums">{money(totalPago)}</p>
                   {descuentoTicketEnCentavos > 0 && <p className="text-xs text-muted-foreground">Descuento global {money(descuentoTicketNum)}</p>}
@@ -672,8 +731,8 @@ export default function CajaPage() {
 
         {modoCotizar ? <section className={cn("min-h-0 min-w-0 flex-col gap-4 overflow-y-auto rounded-2xl border bg-card p-4 shadow-card sm:p-5 xl:flex", vistaCompacta === "pago" ? "flex" : "hidden")}>
           <h2 className="font-display text-lg font-semibold">Cliente y propuesta</h2>
-          <CajaCliente clientes={clientes} clienteId={clienteId} seleccionar={setClienteId} puedeCrear={tieneAcceso(usuario, { seccion: "clientes" })}
-            creado={(cliente) => { setClientes((actual) => [...actual, cliente]); setClienteId(cliente.id); }} />
+          <CajaCliente clientes={clientes} clienteId={clienteId} seleccionar={setClienteId} puedeGestionar={tieneAcceso(usuario, { seccion: "clientes" })}
+            guardado={guardarCliente} />
           <div className="brand-gradient rounded-xl p-4 text-white">
             <p className="text-sm">Total cotizado</p>
             <p className="mt-1 font-display text-3xl font-bold tabular-nums">{money(total)}</p>
@@ -702,41 +761,19 @@ export default function CajaPage() {
             <fieldset disabled={bloqueada} className="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-4 sm:px-5">
               <legend className="sr-only">Pago de la venta</legend>
               {cotizacion ? <p className="rounded-lg border px-3 py-2 text-sm">Cliente · <strong>{cotizacion.clienteNombre}</strong></p> :
-                <CajaCliente clientes={clientes} clienteId={clienteId} seleccionar={setClienteId} puedeCrear={tieneAcceso(usuario, { seccion: "clientes" })}
-                  creado={(cliente) => { setClientes((actual) => [...actual, cliente]); setClienteId(cliente.id); }} />}
-
-              <div aria-label="Resumen de la venta" className="brand-gradient money rounded-xl px-4 py-3 text-sm text-white shadow-card">
-                <p className="flex flex-wrap items-baseline justify-between gap-2">
-                  <span className="font-semibold text-white/85">{cortesia ? "Total a cobrar" : descuentoAcumulado > 0 ? "Total con descuento" : "Total"}</span>
-                  <strong className="font-display text-3xl leading-none tracking-tight tabular-nums">{money(totalPago)}</strong>
-                </p>
-                {!!cart.length && <details className="group mt-2 border-t border-white/25 pt-2">
-                  <summary className="flex w-fit cursor-pointer list-none items-center gap-1 text-xs font-medium text-white/85 marker:content-none">
-                    <ChevronDown size={14} className="group-open:rotate-180" aria-hidden="true" /> Ver desglose
-                  </summary>
-                  <dl className="mt-2 space-y-1 text-xs text-white/90">
-                {descuentoAcumulado > 0 && (
-                  <>
-                    <div className="flex justify-between gap-2 text-white/80"><dt>Subtotal</dt><dd className="tabular-nums">{money(brutoEnCentavos / 100)}</dd></div>
-                    <div className="flex justify-between gap-2 text-white/80"><dt>Descuento</dt><dd className="tabular-nums">−{money(descuentoAcumulado / 100)}</dd></div>
-                  </>
-                )}
-                <div className="flex justify-between gap-2 text-white/80"><dt>Neto</dt><dd className="tabular-nums">{money(neto)}</dd></div>
-                <div className="flex justify-between gap-2 text-white/80"><dt>IVA (19 %)</dt><dd className="tabular-nums">{money(iva)}</dd></div>
-                {cortesia && <div className="flex justify-between gap-2 text-xs text-white/80"><dt>Valor de referencia</dt><dd className="tabular-nums">{money(total)}</dd></div>}
-                  </dl>
-                </details>}
-              </div>
+                <CajaCliente clientes={clientes} clienteId={clienteId} seleccionar={setClienteId} puedeGestionar={tieneAcceso(usuario, { seccion: "clientes" })}
+                  guardado={guardarCliente} />}
 
               <div className="space-y-2">
                 <p id="caja-formas-pago" className="text-sm font-semibold">Forma de pago</p>
-                <div role="group" aria-labelledby="caja-formas-pago" className="grid grid-cols-[repeat(auto-fit,minmax(7.25rem,1fr))] gap-1.5">
+                <div role="group" aria-labelledby="caja-formas-pago" className="grid grid-cols-2 gap-1.5 min-[380px]:grid-cols-3">
                   {METODOS.filter((metodo) => !cotizacion || metodo !== "cortesia").map((metodo) => {
                     const estilo = ESTILO_METODO[metodo];
                     const Icono = estilo.icono;
                     const activo = medio === metodo;
                     return (
-                      <button key={metodo} type="button" aria-pressed={activo} onClick={() => elegirMedio(metodo)}
+                      <button key={metodo} type="button" aria-pressed={activo} disabled={medioBloqueado(metodo)}
+                        title={metodoUsado(metodo) ? "Pago agregado" : undefined} onClick={() => elegirMedio(metodo)}
                         className={cn(
                           "flex min-h-10 items-center gap-1.5 rounded-lg border bg-card px-2 py-1.5 text-left text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-60",
                           activo ? cn("shadow-card ring-2", estilo.activo) : estilo.hover,
@@ -758,100 +795,114 @@ export default function CajaPage() {
                 </div>
               )}
 
-              {!cortesia && (
+              {fiado && <div role="status" className="space-y-1 rounded-lg bg-info/10 px-3 py-2 text-sm">
+                {!clienteId ? "Selecciona un cliente para registrar la venta a crédito." : creditoActual?.error ? <>
+                  {creditoActual.error} <button type="button" className="underline" onClick={() => setRecargaCredito((n) => n + 1)}>Reintentar</button>
+                </> : creditoActual?.disponible === undefined ? "Consultando crédito disponible…" : <>
+                  <p>Crédito disponible: <strong>{money(creditoActual.disponible)}</strong></p>
+                  {creditoInsuficiente && <p className="text-destructive">La venta supera el crédito disponible del cliente.</p>}
+                </>}
+              </div>}
+              {medio !== "cortesia" && medio !== "fiado" && (
                 <div className="space-y-3">
                   <div className="space-y-2">
-                    <Label htmlFor="caja-monto-pago">Monto en {ETIQUETAS_PAGO[medio].toLowerCase()}</Label>
-                    <div className="flex items-center gap-2">
-                      <Input id="caja-monto-pago" type="number" min={0} step="1" inputMode="numeric" value={montoPago}
-                        placeholder={montoInput(Math.max(0, saldo) / 100)} disabled={saldo <= 0} aria-invalid={montoPagoDecimal || undefined}
-                        onChange={(e) => setMontoPago(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") agregarPago(); }}
-                        className="money h-11 min-w-0 flex-1 text-right text-base font-semibold tabular-nums" />
-                      <Button type="button" variant="outline" className="h-11 shrink-0 border-primary/35 bg-primary/5 text-primary hover:bg-primary/10 hover:text-primary"
-                        disabled={!Number.isFinite(montoPropuesto) || montoPropuesto <= 0 || montoPropuesto > saldo} onClick={agregarPago}><Plus size={16} /> Agregar al pago</Button>
+                    <Label htmlFor="caja-monto-pago">Monto en {etiquetaMetodo(medio).toLowerCase()}</Label>
+                    <Input id="caja-monto-pago" type="number" min={0} step="1" inputMode="numeric" value={montoPago}
+                      placeholder={montoInput(Math.max(0, saldo) / 100)} disabled={saldo <= 0 || metodoUsado(medio)}
+                      aria-invalid={(montoPago !== "" && !puedeAgregar) || undefined}
+                      onChange={(e) => setMontoPago(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") agregarPago(); }}
+                      className="money h-11 w-full text-right text-base font-semibold tabular-nums" />
+                    <div className="grid grid-cols-2 gap-2">
+                      <Button type="button" variant="outline" className="h-11 border-primary/35 bg-primary/5 text-primary hover:bg-primary/10 hover:text-primary"
+                        disabled={!puedeAgregar} onClick={() => agregarPago()}><Plus size={16} /> Agregar al pago</Button>
+                      <Button type="button" variant="outline" className="h-11" disabled={saldo <= 0 || metodoUsado(medio)}
+                        onClick={() => agregarPago(true)}><CheckCircle2 size={16} /> Pago exacto</Button>
                     </div>
-                    {montoPagoDecimal && <p role="alert" className="text-xs text-destructive">Ingresa el monto en pesos enteros, sin decimales.</p>}
+                    {montoPago && !puedeAgregar && <p role="alert" className="text-xs text-destructive">
+                      {montoValido ? "El importe supera el saldo pendiente." : "Ingresa un monto válido en pesos enteros."}
+                    </p>}
                   </div>
                   {!!pagos.length && (
                     <ul aria-label="Pagos agregados" className="divide-y rounded-xl border bg-muted/40 px-3">
                       {pagos.map((pago) => {
-                        const estilo = ESTILO_METODO[pago.metodoPago as MedioCaja] ?? ESTILO_METODO.transferencia;
+                        const estilo = ESTILO_METODO[pago.metodoPago];
                         const Icono = estilo.icono;
                         return (
                           <li key={pago.metodoPago} className="flex items-center gap-2 py-1.5 text-sm">
                             <span className={cn("grid size-6 shrink-0 place-items-center rounded-md", estilo.chip)} aria-hidden="true"><Icono size={13} /></span>
-                            <span className="flex-1">{ETIQUETAS_PAGO[pago.metodoPago]}</span>
+                            <span className="flex-1">{etiquetaMetodo(pago.metodoPago)}</span>
                             <strong className="money tabular-nums">{money(pago.monto / 100)}</strong>
-                            <Button type="button" variant="ghost" size="icon" className="size-8" aria-label={`Quitar pago en ${ETIQUETAS_PAGO[pago.metodoPago]}`}
-                              onClick={() => { setPagos(pagos.filter((item) => item.metodoPago !== pago.metodoPago)); setMontoPago(""); }}><X size={15} /></Button>
+                            <Button type="button" variant="ghost" size="icon" className="size-8" aria-label={`Quitar pago en ${etiquetaMetodo(pago.metodoPago)}`}
+                              onClick={() => { setPagos((actual) => actual.filter((item) => item.metodoPago !== pago.metodoPago)); setMedio(pago.metodoPago); setMontoPago(""); }}><X size={15} /></Button>
                           </li>
                         );
                       })}
                     </ul>
                   )}
-                  {montoEfectivoVenta > 0 && (
-                    <div className="space-y-2 border-t pt-3">
-                      <Label htmlFor="caja-recibido">Efectivo recibido</Label>
-                      <div className="flex gap-2">
-                        <Input id="caja-recibido" type="number" min={0} step="1" value={recibido} inputMode="numeric"
-                          onChange={(e) => { setPagoExacto(false); setMontoRecibido(e.target.value); }}
-                          placeholder={montoInput(montoEfectivoVenta)} className="money h-11 min-w-0 text-right text-base font-semibold tabular-nums" />
-                        <Button type="button" variant={pagoExacto ? "default" : "outline"} aria-pressed={pagoExacto} onClick={() => {
-                          setMontoRecibido(montoInput(montoEfectivoVenta));
-                          setPagoExacto(true);
-                        }} className="h-11 shrink-0 px-3">Pago exacto</Button>
-                      </div>
-                      {recibido && diferenciaEfectivo >= 0 && (
-                        <p role="status" className="flex items-baseline justify-between gap-2 rounded-xl border border-success/30 bg-success/10 px-3 py-2 text-success">
-                          <span className="text-sm font-semibold">Vuelto</span>
-                          <span className="money font-display text-2xl font-bold tabular-nums">{money(diferenciaEfectivo / 100)}</span>
-                        </p>
-                      )}
-                    </div>
-                  )}
                   {cart.length > 0 && errorPago && <p role="status" className={cn("text-xs", saldo < 0 ? "text-destructive" : "text-muted-foreground")}>{errorPago}</p>}
-                  {efectivoInsuficiente && <p role="status" className="text-xs text-destructive">El efectivo recibido es menor que el monto a cobrar en efectivo.</p>}
                 </div>
               )}
 
+              <div aria-label="Desglose de la venta" className="overflow-hidden rounded-xl border bg-muted/45">
+                <dl className="money space-y-1.5 px-3 py-2.5 text-sm">
+                  <div className="flex justify-between gap-2"><dt>Total antes del descuento</dt><dd>{money(brutoEnCentavos / 100)}</dd></div>
+                  <div className="flex justify-between gap-2"><dt>Descuento total</dt><dd>{descuentoAcumulado > 0 ? `−${money(descuentoAcumulado / 100)}` : money(0)}</dd></div>
+                  <div className="flex justify-between gap-2"><dt>Neto</dt><dd>{money(neto)}</dd></div>
+                  <div className="flex justify-between gap-2"><dt>IVA (19 %)</dt><dd>{money(iva)}</dd></div>
+                  {cortesia && <div className="flex justify-between gap-2"><dt>Valor de referencia</dt><dd>{money(total)}</dd></div>}
+                </dl>
+                <p className="brand-gradient flex flex-wrap items-baseline justify-between gap-2 px-3 py-2.5 text-sm font-semibold text-white">
+                  <span>{cortesia ? "Total a cobrar" : "Total con descuento"}</span>
+                  <strong className="money font-display text-2xl leading-none tabular-nums">{money(totalPago)}</strong>
+                </p>
+              </div>
             </fieldset>
             <div className="shrink-0 border-t bg-muted/30 px-4 py-3 sm:px-5">
               <Button type="button" onClick={cobrar} size="lg"
                 className="brand-gradient h-14 w-full rounded-xl text-lg font-bold text-white shadow-card transition-shadow hover:shadow-card-hover disabled:opacity-55"
-                disabled={cart.length === 0 || bloqueada || listaCargando || listaError || !stockValido || efectivoInsuficiente || (cortesia ? !motivoCortesia.trim() : !!errorPago)}>
+                disabled={cart.length === 0 || bloqueada || listaCargando || listaError || !stockValido ||
+                  (cortesia ? !motivoCortesia.trim() : fiado ? !puedeVenderACredito : !!errorPago)}>
                 {cobrando ? "Procesando…" : cortesia
                   ? <><Gift size={20} aria-hidden="true" /> Registrar cortesía</>
-                  : <><Receipt size={20} aria-hidden="true" /> Cobrar <span className="money">{money(total)}</span></>}
+                  : <><Receipt size={20} aria-hidden="true" /> {fiado ? "Grabar venta a crédito" : "Grabar venta"} <span className="money">{money(total)}</span></>}
               </Button>
             </div>
           </TabsContent>
 
           <TabsContent value="opciones" className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain rounded-2xl border bg-card p-4 shadow-card sm:p-5">
-            <div className="grid gap-2">
-              <h2 className="text-xs font-semibold text-muted-foreground">Venta</h2>
-              <Button type="button" variant="outline" disabled={bloqueada || Boolean(cotizacion) || !cart.length || listaCargando || listaError} className="justify-start"
-                onClick={() => setMostrarEnviar(true)}><Send size={15} /> Enviar a espera</Button>
-              <Button type="button" variant="outline" disabled={cobrando || !cart.length} className="justify-start text-destructive"
-                onClick={() => setConfirmarAnulacion(true)}><X size={15} /> Anular venta en curso</Button>
-              {!cart.length && tieneAcceso(usuario, { seccion: "historial" }) && (
-                <Button asChild variant="ghost" className="justify-start"><Link to="/historial"><Receipt size={15} /> Devoluciones y notas de crédito</Link></Button>
-              )}
-            </div>
-            <div className="grid gap-2 border-t pt-4">
-              <h2 className="text-xs font-semibold text-muted-foreground">Caja</h2>
-              <Button type="button" variant="outline" disabled={cobrando} className="justify-start"
-                onClick={() => setMovimientoCaja("ingreso")}><Banknote size={15} /> Ingreso de efectivo</Button>
-              <Button type="button" variant="outline" disabled={cobrando} className="justify-start"
-                onClick={() => setMovimientoCaja("retiro")}><Banknote size={15} /> Retiro de efectivo</Button>
-              <Button type="button" variant="outline" disabled={cobrando || !!cart.length} className="justify-start"
-                onClick={() => setMostrarCierre(true)}><LogOut size={15} /> Cerrar caja</Button>
-              <Button type="button" variant="ghost" disabled={cobrando || !!cart.length} className="justify-start" onClick={() => {
-                sessionStorage.removeItem(CLAVE_CAJA);
+            <div className="grid grid-cols-1 gap-2 min-[360px]:grid-cols-2" role="group" aria-label="Operaciones de caja">
+              <Button type="button" variant="outline" className={estiloOpcion} disabled={bloqueada || Boolean(cotizacion) || !cart.length || listaCargando || listaError}
+                onClick={() => setMostrarEnviar(true)}><ContenidoOpcion icono={Send} color="bg-info/12 text-info">Enviar a espera</ContenidoOpcion></Button>
+              <Button type="button" variant="outline" className={estiloOpcion} disabled={!puedeCotizar}
+                title={clienteId ? undefined : "Selecciona un cliente para crear la preventa"}
+                onClick={() => setMostrarCotizar(true)}><ContenidoOpcion icono={ClipboardList} color="bg-primary/12 text-primary">Preventa</ContenidoOpcion></Button>
+              {tieneAcceso(usuario, { seccion: "historial" }) && <Button type="button" variant="outline" className={estiloOpcion} disabled={bloqueada || !turno}
+                onClick={() => setPanelVentas("anular")}><ContenidoOpcion icono={Undo2} color="bg-brand-2/12 text-brand-2">Nota de crédito</ContenidoOpcion>
+              </Button>}
+              <Button type="button" variant="outline" className={estiloOpcion} disabled={cobrando}
+                onClick={() => setMovimientoCaja("ingreso")}><ContenidoOpcion icono={ArrowDownUp} color="bg-success/12 text-success">Ingreso o retiro</ContenidoOpcion></Button>
+              <Button type="button" variant="outline" className={estiloOpcion} disabled={abriendoGaveta || cobrando || !turno}
+                onClick={abrirGaveta}><ContenidoOpcion icono={PackageOpen} color="bg-warning/15 text-warning">{abriendoGaveta ? "Enviando orden…" : "Abrir gaveta"}</ContenidoOpcion></Button>
+              {tieneAcceso(usuario, { seccion: "historial" }) && <Button type="button" variant="outline" className={estiloOpcion} disabled={bloqueada || !turno}
+                onClick={() => setPanelVentas("reimprimir")}><ContenidoOpcion icono={Printer} color="bg-primary/12 text-primary">Reimprimir</ContenidoOpcion>
+              </Button>}
+              <Button type="button" variant="outline" className={estiloOpcion} disabled={bloqueada || Boolean(cotizacion)}
+                onClick={() => setMostrarEspera(true)}><ContenidoOpcion icono={Inbox} color="bg-info/12 text-info">Recibir espera</ContenidoOpcion></Button>
+              <Button type="button" variant="outline" className={estiloOpcion} disabled={bloqueada || !!cart.length}
+                onClick={() => setMostrarPreventas(true)}>
+                <ContenidoOpcion icono={Receipt} color="bg-primary/12 text-primary">Recibir preventa</ContenidoOpcion>
+              </Button>
+              <Button type="button" variant="outline" className={estiloOpcion} disabled={cobrando || !turno}
+                onClick={() => setMostrarCreditos(true)}><ContenidoOpcion icono={WalletCards} color="bg-info/12 text-info">Créditos</ContenidoOpcion></Button>
+              <Button type="button" variant="outline" className={estiloOpcion} disabled={cobrando || !!cart.length}
+                onClick={() => setMostrarCierre(true)}><ContenidoOpcion icono={LogOut} color="bg-warning/15 text-warning">Cerrar caja</ContenidoOpcion></Button>
+              <Button type="button" variant="outline" className={estiloOpcion} disabled={bloqueada} onClick={() => {
                 resetCompleto();
-                setTurno(null);
-              }}>Cambiar caja</Button>
-              {!!cart.length && <p className="text-xs text-muted-foreground">Termina la venta o déjala en espera para cerrar o cambiar de caja.</p>}
+                setPestanaCaja("pago");
+                buscarProductos();
+              }}><ContenidoOpcion icono={Plus} color="bg-primary/12 text-primary">Nueva venta</ContenidoOpcion></Button>
             </div>
+            {!!cart.length && <p className="text-xs text-muted-foreground">Termina la venta o déjala en espera para recibir una preventa o cerrar caja.</p>}
           </TabsContent>
         </Tabs>}
       </div>
@@ -887,15 +938,15 @@ export default function CajaPage() {
         />
       )}
 
-      <Dialog open={confirmarAnulacion} onOpenChange={setConfirmarAnulacion}>
+      <Dialog open={confirmarQuitarCotizacion} onOpenChange={setConfirmarQuitarCotizacion}>
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
-            <DialogTitle>{cotizacion ? "¿Quitar cotización de caja?" : "¿Anular venta en curso?"}</DialogTitle>
-            <DialogDescription>{cotizacion ? "La cotización seguirá disponible en su historial." : "Se descartarán los productos, descuentos y pagos del carrito actual."}</DialogDescription>
+            <DialogTitle>¿Quitar cotización de caja?</DialogTitle>
+            <DialogDescription>La cotización seguirá disponible en su historial.</DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setConfirmarAnulacion(false)}>Volver</Button>
-            <Button type="button" variant="destructive" onClick={() => { resetCompleto(); setConfirmarAnulacion(false); }}>{cotizacion ? "Quitar de caja" : "Anular venta"}</Button>
+            <Button type="button" variant="outline" onClick={() => setConfirmarQuitarCotizacion(false)}>Volver</Button>
+            <Button type="button" variant="destructive" onClick={() => { resetCompleto(); setConfirmarQuitarCotizacion(false); }}>Quitar de caja</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -922,14 +973,14 @@ export default function CajaPage() {
                     <CheckCircle2 size={18} />
                   </span>
                   <div>
-                    <DialogTitle>{comprobante.venta.esCortesia ? "Cortesía registrada" : "Venta registrada"}</DialogTitle>
+                    <DialogTitle>{comprobante.venta.esCortesia ? "Cortesía registrada" : comprobante.venta.esFiado ? "Venta a crédito registrada" : "Venta registrada"}</DialogTitle>
                     <DialogDescription>{nombreDocumento(comprobante.venta.tipoDocumento)} N° {folioComprobante(comprobante.venta.id)}</DialogDescription>
                   </div>
                 </div>
               </DialogHeader>
               <dl className="space-y-2 rounded-lg border bg-muted/35 p-4 text-sm">
                 <div className="flex items-center justify-between gap-3 font-semibold">
-                  <dt>Total cobrado</dt>
+                  <dt>{comprobante.venta.esFiado ? "Saldo pendiente" : "Total cobrado"}</dt>
                   <dd className="tabular-nums">{money(comprobante.venta.esCortesia ? 0 : comprobante.venta.total)}</dd>
                 </div>
                 {comprobante.venta.esCortesia && (
@@ -945,8 +996,8 @@ export default function CajaPage() {
                   </div>
                 ))}
                 {comprobante.vuelto > 0 && (
-                  <div className="flex items-center justify-between gap-3 border-t pt-2 font-semibold text-success">
-                    <dt>Vuelto</dt>
+                  <div className="flex items-center justify-between gap-3 rounded-lg border border-success/30 bg-success/10 px-3 py-2 font-semibold text-success">
+                    <dt>Vuelto por entregar</dt>
                     <dd className="money font-display text-2xl font-bold tabular-nums">{money(comprobante.vuelto)}</dd>
                   </div>
                 )}
@@ -967,6 +1018,25 @@ export default function CajaPage() {
       </Dialog>
 
       <VentasEnEsperaDialog open={mostrarEspera} onClose={() => setMostrarEspera(false)} onRecuperar={recuperarEnEspera} />
+      {turno && mostrarCreditos && <CajaCreditosDialog clientes={clientes} clienteInicial={clienteId} turnoCajaId={turno.id} cerrar={() => {
+        setMostrarCreditos(false);
+        setRecargaCredito((n) => n + 1);
+      }} />}
+      {turno && panelVentas && <CajaVentasPanel turno={turno} modo={panelVentas} cerrar={() => setPanelVentas(null)} actualizarStock={() => {
+        void cargar();
+        setRecargaCredito((n) => n + 1);
+      }} />}
+      {mostrarPreventas && <CajaPreventasDialog cerrar={() => setMostrarPreventas(false)} recibir={(id) => {
+        setMostrarPreventas(false);
+        navigate(`/caja?${new URLSearchParams({ cotizacion: id })}`, { replace: true });
+      }} />}
+
+      <ConfirmDialog open={!!productoPorQuitar} title="¿Quitar producto?"
+        message={productoPorQuitar ? `Se quitará ${productoPorQuitar.nombre} de esta venta.` : ""} confirmLabel="Quitar producto"
+        onCancel={() => setProductoPorQuitar(null)} onConfirm={() => {
+          setCarrito((actual) => actual.filter((item) => item.id !== productoPorQuitar?.id));
+          setProductoPorQuitar(null);
+        }} />
 
       <ConfirmDialog
         open={!!recuperacionPendiente}

@@ -1,5 +1,6 @@
 const { randomUUID } = require("node:crypto");
 const { z } = require("zod");
+const { Prisma } = require("@prisma/client");
 const prisma = require("../lib/prisma");
 const HttpError = require("../lib/HttpError");
 const { montoEnPesos } = require("../lib/dinero");
@@ -16,6 +17,10 @@ const PRODUCTO_INCLUDE = { ...PRODUCTO_RELACIONES, stockBodegas: stockCajaInclud
 // Precios: hasta dos decimales y dentro del máximo de Decimal(10, 2). En campos opcionales
 // un texto vacío cuenta como "no enviado" (igual que antes), no como 0.
 const precioOpcional = z.preprocess((v) => (v === "" ? undefined : v), montoEnPesos.optional());
+const preciosListasSchema = z.array(z.object({ listaPrecioId: z.string().uuid(), precio: montoEnPesos }))
+  .refine((precios) => new Set(precios.map(({ listaPrecioId }) => listaPrecioId)).size === precios.length,
+    "Ingresa un solo precio por lista")
+  .default([]);
 const fichaSchema = {
   subfamilia: z.string().trim().max(120).optional().nullable(),
   tipoImpuesto: z.enum(["iva19", "exento"]).optional(),
@@ -38,6 +43,7 @@ const productoSchema = z.object({
   categoriaId: z.string().uuid().optional().nullable(),
   precioCompra: precioOpcional.default(0),
   precioVenta: montoEnPesos,
+  preciosListas: preciosListasSchema,
   stock: z.coerce.number().int().nonnegative().optional().default(0),
   stockMinimo: z.coerce.number().int().nonnegative().optional().default(0),
   unidadId: z.string().uuid("Selecciona una unidad"),
@@ -137,6 +143,20 @@ async function obtener(req, res) {
   res.json(serialize(producto));
 }
 
+async function stockPorBodega(req, res) {
+  const producto = await prisma.producto.findUnique({
+    where: { id: req.params.id },
+    select: {
+      stockBodegas: {
+        select: { cantidad: true, bodega: { select: { id: true, nombre: true, principal: true, activo: true } } },
+        orderBy: [{ bodega: { principal: "desc" } }, { bodega: { nombre: "asc" } }],
+      },
+    },
+  });
+  if (!producto) throw new HttpError(404, "Producto no encontrado");
+  res.json(producto.stockBodegas);
+}
+
 // POST /api/productos
 async function crear(req, res) {
   const parsed = productoSchema.safeParse(req.body);
@@ -151,10 +171,28 @@ async function crear(req, res) {
 
   const producto = await prisma.$transaction(async (tx) => {
     await bloquearCatalogoBodegas(tx);
-    const { imagenArchivo: archivo, imagenUrl: enlace, stock, ...datos } = parsed.data;
+    const { imagenArchivo: archivo, imagenUrl: enlace, stock, preciosListas, ...datos } = parsed.data;
+    if (preciosListas.length) {
+      const ids = preciosListas.map(({ listaPrecioId }) => listaPrecioId);
+      const listas = await tx.$queryRaw`
+        SELECT id FROM listas_precio
+        WHERE activo AND id IN (${Prisma.join(ids)})
+        ORDER BY id FOR SHARE
+      `;
+      if (listas.length !== ids.length) throw new HttpError(409, "Una lista de precios ya no está disponible. Vuelve a abrir la ficha para actualizar las listas.");
+    }
     const creado = await crearProductoCatalogo(tx, {
       ...datos, sku: randomUUID(), codigoBarras: datos.codigoBarras ?? await siguienteCodigo(tx), imagenExterna: archivo ? null : enlace,
     });
+    if (preciosListas.length) {
+      const precios = preciosListas.map((precio) => ({ ...precio, productoId: creado.id }));
+      await tx.precioLista.createMany({ data: precios });
+      await tx.historialPrecioLista.createMany({
+        data: precios.map(({ listaPrecioId, productoId, precio }) => ({
+          listaPrecioId, productoId, precioNuevo: precio, usuarioId: req.user.id,
+        })),
+      });
+    }
     await inicializarStockProducto(tx, creado.id, stock, req.user.id);
     await guardarFoto(tx, creado.id, archivo, enlace);
     return tx.producto.findUniqueOrThrow({ where: { id: creado.id }, include: PRODUCTO_INCLUDE });
@@ -163,8 +201,8 @@ async function crear(req, res) {
 }
 
 // PUT /api/productos/:id
-async function actualizar(req, res) {
-  const parsed = productoUpdateSchema.safeParse(req.body);
+async function actualizarProducto(req, res, schema) {
+  const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: "Datos inválidos", detalles: parsed.error.flatten() });
   }
@@ -410,4 +448,8 @@ async function importar(req, res) {
   res.json({ resumen: { total: parsed.data.productos.length, creados, actualizados, errores }, resultados });
 }
 
-module.exports = { listar, obtener, obtenerImagen, generarCodigo, crear, actualizar, eliminar, historialPrecios, importar };
+const preciosUpdateSchema = productoUpdateSchema.pick({ precioCompra: true, precioVenta: true }).strict();
+const actualizar = (req, res) => actualizarProducto(req, res, productoUpdateSchema);
+const actualizarPrecios = (req, res) => actualizarProducto(req, res, preciosUpdateSchema);
+
+module.exports = { listar, obtener, stockPorBodega, obtenerImagen, generarCodigo, crear, actualizar, actualizarPrecios, eliminar, historialPrecios, importar };
