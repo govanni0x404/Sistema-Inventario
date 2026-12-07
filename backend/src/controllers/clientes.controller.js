@@ -3,6 +3,13 @@ const prisma = require("../lib/prisma");
 const HttpError = require("../lib/HttpError");
 const { tienePermiso } = require("../lib/permisos");
 const { aCentavos, montoEnPesos, subtotalLineaCentavos } = require("../lib/dinero");
+const { rutValido, formatearRut } = require("../lib/rut");
+
+// Texto vacío → null. Datos tributarios opcionales (obligatorios solo para emitir factura).
+const opcional = (max, mensaje) => z.preprocess(
+  (v) => (typeof v === "string" && v.trim() === "" ? null : v),
+  z.string().trim().max(max, mensaje).nullable().optional(),
+);
 
 // Compras recientes que se muestran en la ficha del cliente.
 const LIMITE_VENTAS_CLIENTE = 50;
@@ -12,6 +19,14 @@ const clienteSchema = z.object({
   telefono: z.string().trim().optional().nullable(),
   email: z.string().trim().email("Correo inválido").optional().nullable().or(z.literal("")),
   direccion: z.string().trim().optional().nullable(),
+  rut: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? null : v),
+    z.string().trim().refine(rutValido, "RUT inválido (revisa el dígito verificador)").transform(formatearRut).nullable().optional(),
+  ),
+  razonSocial: opcional(100, "La razón social admite hasta 100 caracteres"),
+  giro: opcional(40, "El giro admite hasta 40 caracteres (límite del SII)"),
+  comuna: opcional(20, "La comuna admite hasta 20 caracteres (límite del SII)"),
+  ciudad: opcional(20, "La ciudad admite hasta 20 caracteres (límite del SII)"),
   limiteCredito: montoEnPesos.optional(),
 });
 

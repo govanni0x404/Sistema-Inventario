@@ -1,7 +1,11 @@
 // Traduce errores conocidos a respuestas claras; solo lo inesperado queda como 500.
 function errorHandler(err, req, res, next) {
   if (err.status) {
-    return res.status(err.status).json({ error: err.message });
+    return res.status(err.status).json({
+      error: err.message,
+      ...(err.detalles && { detalles: err.detalles }),
+      ...(err.codigo && { codigo: err.codigo }),
+    });
   }
 
   // Errores conocidos de Prisma (https://www.prisma.io/docs/orm/reference/error-reference)

@@ -1,6 +1,7 @@
 import {
   LayoutDashboard, ShoppingCart, Clock, Package, Boxes, ArrowLeftRight, Tag, Users, Truck, Receipt, ClipboardList, PackageSearch,
   ShieldCheck, Users2, Tags, IdCard, LineChart, Warehouse, History, Ruler, Settings2, Wrench, ClipboardCheck, Banknote, TriangleAlert,
+  FileBarChart, FileText, FileCog,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { Seccion, Usuario } from "@/types/auth";
@@ -29,7 +30,17 @@ export const navGroups = [
     items: [
       { to: "/historial", seccion: "historial", label: "Historial de ventas", icon: Receipt, description: "Revisa, reimprime y gestiona las ventas realizadas." },
       { to: "/consultas", seccion: "consultas", label: "Reportes", icon: LineChart, description: "Analiza ventas, productos y movimientos por período." },
+      { to: "/reportes", seccion: "reportes", label: "Reportes de gestión", icon: FileBarChart, description: "Ventas, utilidad, inventario valorizado y compras, con exportación a Excel, CSV y PDF." },
       { to: "/auditoria", adminOnly: true, label: "Auditoría", icon: History, description: "Registro de acciones realizadas en el sistema." },
+    ],
+  },
+  {
+    label: "Facturación",
+    icon: FileText,
+    items: [
+      { to: "/facturacion/documentos", seccion: "facturacion", label: "Documentos tributarios", icon: FileText, description: "Boletas, facturas, guías y notas emitidas, su estado en el SII, reimpresión y envío." },
+      { to: "/facturacion/guias", seccion: "facturacion", label: "Guías de despacho", icon: Truck, description: "Emite guías de despacho electrónicas para trasladar mercadería." },
+      { to: "/facturacion/configuracion", adminOnly: true, label: "Configuración de facturación", icon: FileCog, description: "Datos del emisor, certificado digital, folios (CAF) y modo prueba del SII." },
     ],
   },
   {

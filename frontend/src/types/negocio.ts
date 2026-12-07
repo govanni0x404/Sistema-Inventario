@@ -1,5 +1,11 @@
-export const DOCUMENTOS_VENTA = { interno: "Comprobante interno" } as const;
+export const DOCUMENTOS_VENTA = {
+  interno: "Comprobante interno",
+  boleta: "Boleta electrónica",
+  factura: "Factura electrónica",
+} as const;
 export type DocumentoVenta = keyof typeof DOCUMENTOS_VENTA;
+/** Documentos que se pueden dejar por defecto en Caja (la factura siempre se elige a mano). */
+export type DocumentoVentaDefecto = Exclude<DocumentoVenta, "factura">;
 
 /** Nombre legible del documento de venta; si el tipo no se conoce, cae en el comprobante interno. */
 export const nombreDocumento = (tipo: DocumentoVenta | null | undefined) =>
@@ -18,7 +24,7 @@ export interface Negocio {
   mensajeTicket: string | null;
   venderSinStock: boolean;
   agruparProductosCaja: boolean;
-  documentoVentaDefecto: DocumentoVenta;
+  documentoVentaDefecto: DocumentoVentaDefecto;
   descuentoMaximoCaja: number;
 }
 

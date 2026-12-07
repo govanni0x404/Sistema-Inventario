@@ -11,6 +11,8 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import ConfirmDialog from "../components/ConfirmDialog";
 import ClienteDialog from "../components/ClienteDialog";
+import { faltantesFactura } from "../lib/clienteFactura";
+import { Badge } from "@/components/ui/badge";
 import DataPagination from "../components/DataPagination";
 import { usePagedList } from "../hooks/usePagedList";
 import { cn } from "@/lib/utils";
@@ -45,7 +47,10 @@ export default function ClientesPage() {
   const filtered = useMemo(() => {
     if (!clientes) return [];
     const term = q.toLowerCase();
-    return clientes.filter((c) => c.nombre.toLowerCase().includes(term));
+    const termRut = term.replace(/[.\s-]/g, "");
+    return clientes.filter((c) => c.nombre.toLowerCase().includes(term)
+      || (c.razonSocial ?? "").toLowerCase().includes(term)
+      || (termRut !== "" && (c.rut ?? "").toLowerCase().replace(/[.\s-]/g, "").includes(termRut)));
   }, [clientes, q]);
 
   const { page, setPage, pageItems, totalItems, pageSize } = usePagedList(filtered, 10, q);
@@ -86,7 +91,7 @@ export default function ClientesPage() {
       <div className="flex flex-wrap items-center gap-2 mb-4">
         <div className="relative flex-1 min-w-[200px]">
           <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-          <Input className="pl-9" placeholder="Buscar por nombre" value={q} onChange={(e) => setQ(e.target.value)} />
+          <Input className="pl-9" placeholder="Buscar por nombre, razón social o RUT" aria-label="Buscar clientes" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
         <Button
           onClick={() => {
@@ -119,6 +124,7 @@ export default function ClientesPage() {
             <TableHeader>
               <TableRow>
                 <TableHead>Cliente</TableHead>
+                <TableHead>RUT</TableHead>
                 <TableHead>Contacto</TableHead>
                 <TableHead>Crédito máximo</TableHead>
                 <TableHead className="w-24 text-right">Acciones</TableHead>
@@ -148,8 +154,13 @@ export default function ClientesPage() {
                         <span className="font-body font-medium text-sm text-foreground">{c.nombre}</span>
                       </button>
                     </TableCell>
+                    <TableCell className="font-mono text-xs whitespace-nowrap">
+                      {c.rut ?? <span className="text-muted-foreground">—</span>}
+                      {c.rut && faltantesFactura(c).length === 0 && <Badge variant="info" className="ml-2 font-body">Factura</Badge>}
+                    </TableCell>
                     <TableCell className="font-body text-xs text-muted-foreground">
-                      {[c.telefono, c.email, c.direccion].filter(Boolean).join(" · ") || "Sin datos adicionales"}
+                      {[c.razonSocial && c.razonSocial !== c.nombre ? c.razonSocial : null, c.giro, c.telefono, c.email,
+                        [c.direccion, c.comuna, c.ciudad].filter(Boolean).join(", ")].filter(Boolean).join(" · ") || "Sin datos adicionales"}
                     </TableCell>
                     <TableCell className="tabular-nums">{money(c.limiteCredito)}</TableCell>
                     <TableCell>
@@ -182,7 +193,7 @@ export default function ClientesPage() {
                   </TableRow>
                   {expanded === c.id && (
                     <TableRow id={`cliente-detalle-${c.id}`} className="hover:bg-transparent">
-                      <TableCell colSpan={4} className="bg-muted/40 whitespace-normal py-3">
+                      <TableCell colSpan={5} className="bg-muted/40 whitespace-normal py-3">
                         <div className="font-body text-xs font-medium mb-2 text-muted-foreground">Historial de compras</div>
                         {detalleCargando && <div className="font-body text-xs text-muted-foreground">Cargando…</div>}
                         {!detalleCargando && detalle && detalle.ventas.length === 0 && (

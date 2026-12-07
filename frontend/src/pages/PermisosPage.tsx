@@ -22,6 +22,8 @@ const ETIQUETAS: Record<Seccion, { label: string; desc: string }> = {
   consultas: { label: "Consultas", desc: "Ver reportes: productos más vendidos, ventas por usuario y por forma de pago" },
   compras: { label: "Compras", desc: "Emitir órdenes, recibir productos y registrar devoluciones a proveedores" },
   planificacion: { label: "Reposición y valorización", desc: "Ver costos y reposición, y ajustar los mínimos por bodega" },
+  reportes: { label: "Reportes de gestión", desc: "Ver ventas, costos, utilidad, inventario valorizado y compras, y exportarlos" },
+  facturacion: { label: "Facturación electrónica", desc: "Ver documentos tributarios, emitir guías de despacho y notas de crédito/débito, y consultar envíos al SII" },
 };
 
 const ROL_LABEL: Record<string, string> = { cajero: "Cajero" };
@@ -120,8 +122,8 @@ export default function PermisosPage() {
             {secciones.map((seccion) => (
               <div key={seccion} className="flex items-center justify-between gap-4 px-4 py-3.5">
                 <div className="min-w-0">
-                  <div className="font-body text-sm text-foreground">{ETIQUETAS[seccion].label}</div>
-                  <div className="font-body text-xs text-muted-foreground">{ETIQUETAS[seccion].desc}</div>
+                  <div className="font-body text-sm text-foreground">{ETIQUETAS[seccion]?.label ?? seccion}</div>
+                  <div className="font-body text-xs text-muted-foreground">{ETIQUETAS[seccion]?.desc ?? ""}</div>
                 </div>
                 <Switch checked={permisos[rol][seccion]} onCheckedChange={() => toggle(rol, seccion)} />
               </div>

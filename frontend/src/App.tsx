@@ -32,10 +32,14 @@ const CategoriasPage = lazy(() => import("./pages/CategoriasPage"));
 const UnidadesPage = lazy(() => import("./pages/UnidadesPage"));
 const RolesPage = lazy(() => import("./pages/RolesPage"));
 const ConsultasPage = lazy(() => import("./pages/ConsultasPage"));
+const ReportesPage = lazy(() => import("./pages/ReportesPage"));
 const BodegasPage = lazy(() => import("./pages/BodegasPage"));
 const TomaInventarioPage = lazy(() => import("./pages/TomaInventarioPage"));
 const AuditoriaPage = lazy(() => import("./pages/AuditoriaPage"));
 const NegocioPage = lazy(() => import("./pages/NegocioPage"));
+const DocumentosTributariosPage = lazy(() => import("./pages/DocumentosTributariosPage"));
+const GuiasDespachoPage = lazy(() => import("./pages/GuiasDespachoPage"));
+const FacturacionConfigPage = lazy(() => import("./pages/FacturacionConfigPage"));
 
 function CajaRuta() {
   const [params] = useSearchParams();
@@ -63,6 +67,7 @@ const pages = {
   "/proveedores": <ProveedoresPage />,
   "/historial": <HistorialPage />,
   "/consultas": <ConsultasPage />,
+  "/reportes": <ReportesPage />,
   "/permisos": <PermisosPage />,
   "/usuarios": <UsuariosPage />,
   "/categorias": <CategoriasPage />,
@@ -70,6 +75,9 @@ const pages = {
   "/roles": <RolesPage />,
   "/negocio": <NegocioPage />,
   "/auditoria": <AuditoriaPage />,
+  "/facturacion/documentos": <DocumentosTributariosPage />,
+  "/facturacion/guias": <GuiasDespachoPage />,
+  "/facturacion/configuracion": <FacturacionConfigPage />,
 } satisfies Record<(typeof navItems)[number]["to"], ReactElement>;
 
 function DashboardInicio() {
@@ -111,6 +119,7 @@ export default function App() {
                 <Route element={<RequireAuth><AppLayout /></RequireAuth>}>
                   <Route index element={<Navigate to="/dashboard" replace />} />
                   <Route path="/listas-precio" element={<Navigate to="/precios" replace />} />
+                  <Route path="/facturacion" element={<Navigate to="/facturacion/documentos" replace />} />
                   {navItems.map((item) => (
                     <Route
                       key={item.to}

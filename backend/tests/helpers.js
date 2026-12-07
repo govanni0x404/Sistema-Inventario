@@ -9,6 +9,11 @@ async function resetDb() {
   await prisma.$transaction([
     prisma.registroAuditoria.deleteMany(),
     prisma.negocio.deleteMany(),
+    prisma.documentoTributario.deleteMany({ where: { documentoReferenciaId: { not: null } } }),
+    prisma.documentoTributario.deleteMany(),
+    prisma.envioSii.deleteMany(),
+    prisma.caf.deleteMany(),
+    prisma.emisorDte.deleteMany(),
     prisma.devolucionItem.deleteMany(),
     prisma.devolucion.deleteMany(),
     prisma.movimientoStock.deleteMany(),

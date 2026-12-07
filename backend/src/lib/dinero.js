@@ -24,8 +24,14 @@ function proporcionRedondeada(importe, numerador, denominador) {
   return Number((BigInt(importe) * BigInt(numerador) + divisor / 2n) / divisor);
 }
 
+// CLP no tiene centavos: redondea un importe en centavos a pesos enteros (múltiplo de 100).
+// Debe coincidir con aPesosEnteros del frontend (Math.round, mitades hacia arriba).
+function pesosEnteros(centavos) {
+  return Math.round(centavos / 100) * 100;
+}
+
 function subtotalLineaCentavos({ precioUnitario, cantidad, descuento }) {
   return aCentavos(precioUnitario) * cantidad - aCentavos(descuento);
 }
 
-module.exports = { aCentavos, MAX_CENTAVOS, montoEnCentavos, montoEnPesos, proporcionRedondeada, subtotalLineaCentavos };
+module.exports = { aCentavos, MAX_CENTAVOS, montoEnCentavos, montoEnPesos, pesosEnteros, proporcionRedondeada, subtotalLineaCentavos };

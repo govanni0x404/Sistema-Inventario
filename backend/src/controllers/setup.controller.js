@@ -6,7 +6,7 @@ const HttpError = require("../lib/HttpError");
 const { firmarSesion } = require("../lib/jwt");
 const { registrarAuditoria } = require("../lib/auditoria");
 const { passwordSchema } = require("../lib/password");
-const { negocioSchema, guardarNegocio, obtenerNegocio } = require("./negocio.controller");
+const { negocioSchema, guardarNegocio, obtenerNegocio, validarDocumentoDefecto } = require("./negocio.controller");
 const { serializeUsuario } = require("./auth.controller");
 
 // Candado propio (distinto al de turnos) para que dos configuraciones simultáneas no creen
@@ -93,6 +93,8 @@ async function configurar(req, res) {
       await tx.tipoTurno.createMany({ data: TIPOS_TURNO_INICIALES.map((nombre) => ({ nombre })) });
     }
 
+    // Igual que PUT /api/negocio: la boleta por defecto exige la facturación electrónica lista.
+    await validarDocumentoDefecto(tx, negocio);
     await guardarNegocio(tx, negocio);
 
     const creado = await tx.usuario.create({

@@ -26,9 +26,11 @@ describe("Permisos", () => {
 
     expect(res.status).toBe(200);
     expect(res.body.roles).toEqual(["cajero"]);
-    const { compras, planificacion, ...accesosExistentes } = res.body.permisos.cajero;
+    const { compras, planificacion, reportes, facturacion, ...accesosExistentes } = res.body.permisos.cajero;
     expect(compras).toBe(false);
     expect(planificacion).toBe(false);
+    expect(reportes).toBe(false);
+    expect(facturacion).toBe(false);
     expect(Object.values(accesosExistentes).every((v) => v === true)).toBe(true);
   });
 

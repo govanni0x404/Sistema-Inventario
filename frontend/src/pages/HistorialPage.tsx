@@ -20,6 +20,7 @@ import { usePagedList } from "../hooks/usePagedList";
 import { exportarCsv } from "../lib/exportCsv";
 import { LOCALE, money } from "../lib/format";
 import { folioComprobante } from "../lib/printTicket";
+import { TIPOS_DTE } from "../types/dte";
 import { validarRango } from "../lib/fechas";
 
 
@@ -172,6 +173,7 @@ export default function HistorialPage() {
       `historial-ventas-${hoyStr()}.csv`,
       ventas.map((v) => ({
         Folio: folioComprobante(v.id),
+        "Documento tributario": v.documento ? `${v.documento.nombreTipo} N° ${v.documento.folio}${v.documento.esPrueba ? " (prueba)" : ""}` : "Comprobante interno",
         Fecha: new Date(v.fecha).toLocaleString(LOCALE, { dateStyle: "short", timeStyle: "short" }),
         Cliente: nombreCliente(v),
         Turno: v.turnoCaja?.tipoTurno.nombre ?? "",
@@ -348,7 +350,15 @@ export default function HistorialPage() {
             <TableBody>
               {pageItems.map((v) => (
                 <TableRow key={v.id} className="cursor-pointer" onClick={() => setDetalle(v)}>
-                  <TableCell className="font-mono text-xs font-semibold">{folioComprobante(v.id)}</TableCell>
+                  <TableCell className="font-mono text-xs font-semibold">
+                    {folioComprobante(v.id)}
+                    {v.documento && (
+                      <span className="mt-0.5 flex items-center gap-1 font-body text-[0.7rem] font-medium text-muted-foreground">
+                        {TIPOS_DTE[v.documento.tipoDte]?.corto ?? v.documento.nombreTipo} N° {v.documento.folio}
+                        {v.documento.esPrueba && <Badge variant="warning" className="px-1.5 py-0 text-[0.6rem]">Prueba</Badge>}
+                      </span>
+                    )}
+                  </TableCell>
                   <TableCell className="font-body text-sm font-medium text-foreground">{nombreCliente(v)}</TableCell>
                   <TableCell className="font-body text-xs text-muted-foreground">
                     {new Date(v.fecha).toLocaleString(LOCALE, { dateStyle: "medium", timeStyle: "short" })}

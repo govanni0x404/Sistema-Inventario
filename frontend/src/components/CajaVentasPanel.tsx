@@ -14,6 +14,9 @@ import { idOperacion } from "@/lib/idOperacion";
 import { abrirVentanaComprobante, folioComprobante, printNotaCredito, printTicket } from "@/lib/printTicket";
 import type { TurnoCaja } from "@/types/turno";
 import type { Venta } from "@/types/venta";
+import { abrirVentanaDte, formatoPorDefecto, imprimirDte } from "@/lib/printDte";
+import ImprimirDteButton from "./dte/ImprimirDteButton";
+import { PruebaBadge } from "./dte/EstadoDteBadge";
 
 function totalmenteDevuelta(venta: Venta) {
   const cantidades = new Map<string, number>();
@@ -61,14 +64,21 @@ export default function CajaVentasPanel({ turno, modo, cerrar, actualizarStock }
 
   async function confirmar() {
     if (!pendiente || ocupado) return;
-    const ventana = abrirVentanaComprobante();
     const { venta, clave } = pendiente;
+    // Con boleta/factura la devolución emite una nota de crédito electrónica (61): se imprime esa.
+    const ventana = venta.documento ? abrirVentanaDte(formatoPorDefecto(venta.documento.tipoDte)) : abrirVentanaComprobante();
     setOcupado(true);
     try {
       const devolucion = await ventasApi.anular(venta.id, { turnoCajaId: turno.id, claveIdempotencia: clave });
       setPendiente(null);
       setRecarga((n) => n + 1);
       actualizarStock();
+      if (devolucion.documento) {
+        const nota = devolucion.documento;
+        toast.success(`Venta anulada. ${nota.nombreTipo} N° ${nota.folio} emitida${nota.esPrueba ? " (prueba)" : ""}`);
+        void imprimirDte(nota.id, nota.tipoDte, formatoPorDefecto(venta.documento?.tipoDte ?? nota.tipoDte), ventana);
+        return;
+      }
       try {
         if (!printNotaCredito(venta, devolucion, negocio, ventana)) throw new Error("Ventana bloqueada");
         toast.success("Venta anulada y nota de crédito interna emitida");
@@ -105,13 +115,19 @@ export default function CajaVentasPanel({ turno, modo, cerrar, actualizarStock }
                 const ultimaNota = venta.devoluciones?.[0];
                 return <li key={venta.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-3">
                   <div className="min-w-0 text-sm">
-                    <p className="font-semibold">#{folioComprobante(venta.id)} · {money(venta.total)}</p>
+                    <p className="font-semibold">
+                      {venta.documento ? `${venta.documento.nombreTipo} N° ${venta.documento.folio}` : `#${folioComprobante(venta.id)}`} · {money(venta.total)}
+                      {venta.documento?.esPrueba && <PruebaBadge corto className="ml-2 align-middle" />}
+                    </p>
                     <p className="text-xs text-muted-foreground">{venta.cliente?.nombre ?? "Cliente general"} · {new Date(venta.fecha).toLocaleString(LOCALE, { dateStyle: "short", timeStyle: "short" })}</p>
                   </div>
-                  {notas ? (anulada ? ultimaNota && <Button type="button" size="sm" variant="outline" onClick={() => {
-                    if (!printNotaCredito(venta, ultimaNota, negocio)) toast.warning("Permite las ventanas emergentes para imprimir la nota");
-                  }}><Printer size={15} /> Imprimir nota</Button> : <Button type="button" size="sm" variant="outline" className="text-destructive"
+                  {notas ? (anulada ? ultimaNota && (ultimaNota.documento
+                    ? <ImprimirDteButton documentoId={ultimaNota.documento.id} tipoDte={ultimaNota.documento.tipoDte} label="Imprimir nota" />
+                    : <Button type="button" size="sm" variant="outline" onClick={() => {
+                      if (!printNotaCredito(venta, ultimaNota, negocio)) toast.warning("Permite las ventanas emergentes para imprimir la nota");
+                    }}><Printer size={15} /> Imprimir nota</Button>) : <Button type="button" size="sm" variant="outline" className="text-destructive"
                     onClick={() => setPendiente({ venta, clave: idOperacion() })}><Undo2 size={15} /> Anular</Button>) :
+                    venta.documento ? <ImprimirDteButton documentoId={venta.documento.id} tipoDte={venta.documento.tipoDte} label="Reimprimir" /> :
                     <Button type="button" size="sm" variant="outline" onClick={() => {
                       if (!printTicket(venta, negocio)) toast.warning("Permite las ventanas emergentes para reimprimir");
                     }}><Printer size={15} /> Reimprimir</Button>}
@@ -127,7 +143,11 @@ export default function CajaVentasPanel({ turno, modo, cerrar, actualizarStock }
       <DialogContent showCloseButton={!ocupado}>
         <DialogHeader>
           <DialogTitle>¿Anular venta #{pendiente ? folioComprobante(pendiente.venta.id) : ""}?</DialogTitle>
-          <DialogDescription>Se devolverán al stock las unidades pendientes y se emitirá una nota de crédito interna.</DialogDescription>
+          <DialogDescription>
+            Se devolverán al stock las unidades pendientes y se emitirá {pendiente?.venta.documento
+              ? `una nota de crédito electrónica que anula la ${pendiente.venta.documento.nombreTipo.toLowerCase()} N° ${pendiente.venta.documento.folio}`
+              : "una nota de crédito interna"}.
+          </DialogDescription>
         </DialogHeader>
         <DialogFooter>
           <Button type="button" variant="outline" disabled={ocupado} onClick={() => setPendiente(null)}>Cancelar</Button>

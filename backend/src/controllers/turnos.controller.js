@@ -135,6 +135,9 @@ async function actual(req, res) {
 async function obtener(req, res) {
   const turno = await prisma.turnoCaja.findUnique({ where: { id: req.params.id }, include: INCLUDE });
   if (!turno) throw new HttpError(404, "Turno no encontrado");
+  // El arqueo de un turno ajeno (fondo, efectivo esperado, contado) es información de
+  // supervisión: solo quien lo abrió o un rol con la sección "turnos" puede verlo.
+  await verificarDuenoTurno(turno, req.user);
   const resumenVentas = await resumenVentasDeTurno(turno.id);
   const movimientosCaja = await resumenMovimientosCaja(turno.id);
   res.json({ ...serialize(turno), resumenVentas, movimientosCaja });

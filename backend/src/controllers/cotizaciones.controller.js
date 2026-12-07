@@ -1,7 +1,7 @@
 const { z } = require("zod");
 const prisma = require("../lib/prisma");
 const HttpError = require("../lib/HttpError");
-const { aCentavos, MAX_CENTAVOS, montoEnCentavos } = require("../lib/dinero");
+const { aCentavos, MAX_CENTAVOS, montoEnCentavos, pesosEnteros } = require("../lib/dinero");
 const { obtenerNegocio } = require("./negocio.controller");
 const { hoy, include, bloquearCotizacion, estadoCotizacion, lineasCotizacion } = require("../lib/cotizaciones");
 const { registrarAuditoria } = require("../lib/auditoria");
@@ -103,7 +103,7 @@ async function crear(req, res) {
       const cantidad = (cantidades.get(p.id) ?? 0) + item.cantidad;
       if (cantidad > 2_147_483_647) throw new HttpError(400, "Cantidad de producto fuera de rango");
       cantidades.set(p.id, cantidad);
-      const precio = Math.round(aCentavos(precios.get(p.id) ?? p.precioVenta) / 100) * 100;
+      const precio = pesosEnteros(aCentavos(precios.get(p.id) ?? p.precioVenta));
       const importe = precio * item.cantidad;
       bruto += importe;
       descuentos += item.descuento;

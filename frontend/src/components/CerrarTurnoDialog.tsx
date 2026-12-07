@@ -37,13 +37,20 @@ export default function CerrarTurnoDialog({
   const retiros = detalle?.movimientosCaja?.retiros ?? 0;
   const devueltoEfectivo = detalle?.resumenVentas?.devolucionesPorMetodo?.efectivo ?? 0;
   const esperado = turno.montoInicial + efectivo - devueltoEfectivo + ingresos - retiros;
-  const diferencia = montoContado ? Number(montoContado) - esperado : null;
+  // Pesos enteros: "12.3.4" o un texto mal formado no puede cerrar la caja en $0.
+  const montoValido = /^\d+$/.test(montoContado) && Number.isSafeInteger(Number(montoContado));
+  const diferencia = montoValido ? Number(montoContado) - esperado : null;
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (cerrando) return;
+    if (!montoValido) {
+      toast.error("Ingresa el efectivo contado en pesos enteros, sin puntos ni decimales.");
+      return;
+    }
     setCerrando(true);
     try {
-      await turnosApi.cerrar(turno.id, { montoContado: Number(montoContado) || 0, notas: notas.trim() || undefined });
+      await turnosApi.cerrar(turno.id, { montoContado: Number(montoContado), notas: notas.trim() || undefined });
       toast.success("Turno cerrado");
       onCerrado();
     } catch (e) {
@@ -96,11 +103,12 @@ export default function CerrarTurnoDialog({
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-1.5">
-            <Label>Efectivo contado</Label>
+            <Label htmlFor="cierre-monto-contado">Efectivo contado</Label>
             <Input
+              id="cierre-monto-contado"
               value={montoContado}
-              onChange={(e) => setMontoContado(e.target.value.replace(/[^0-9.]/g, ""))}
-              inputMode="decimal"
+              onChange={(e) => setMontoContado(e.target.value.replace(/\D/g, ""))}
+              inputMode="numeric"
               placeholder="0"
               autoFocus
               required
@@ -119,8 +127,8 @@ export default function CerrarTurnoDialog({
           )}
 
           <div className="space-y-1.5">
-            <Label>Notas (opcional)</Label>
-            <Input value={notas} onChange={(e) => setNotas(e.target.value)} placeholder="Observaciones del corte..." />
+            <Label htmlFor="cierre-notas">Notas (opcional)</Label>
+            <Input id="cierre-notas" maxLength={500} value={notas} onChange={(e) => setNotas(e.target.value)} placeholder="Observaciones del corte..." />
           </div>
 
           <DialogFooter>

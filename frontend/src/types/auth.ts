@@ -16,7 +16,9 @@ export type Seccion =
   | "historial"
   | "consultas"
   | "compras"
-  | "planificacion";
+  | "planificacion"
+  | "reportes"
+  | "facturacion";
 
 export interface Usuario {
   id: string;

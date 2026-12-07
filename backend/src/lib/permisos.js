@@ -1,7 +1,7 @@
 const prisma = require("./prisma");
 
 // Debe reflejar las secciones de navegación del frontend.
-const SECCIONES = ["dashboard", "caja", "turnos", "productos", "stock", "bodega", "precios", "clientes", "proveedores", "historial", "consultas", "compras", "planificacion"];
+const SECCIONES = ["dashboard", "caja", "turnos", "productos", "stock", "bodega", "precios", "clientes", "proveedores", "historial", "consultas", "compras", "planificacion", "reportes", "facturacion"];
 
 // Conserva el acceso previo. Las secciones nuevas con costos requieren habilitación explícita.
 // Recibe el NOMBRE del rol (así lo lleva el JWT) y lo resuelve a su id internamente —
@@ -17,7 +17,7 @@ async function permisosDeRol(rolNombre) {
 }
 
 function permisoInicial(seccion) {
-  return !["compras", "planificacion"].includes(seccion);
+  return !["compras", "planificacion", "reportes", "facturacion"].includes(seccion);
 }
 
 async function tienePermiso(rolNombre, seccion) {

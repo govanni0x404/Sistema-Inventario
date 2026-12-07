@@ -171,6 +171,22 @@ describe("Configuración inicial", () => {
     }
   });
 
+  test("no permite la boleta electrónica por defecto si la facturación no está lista", async () => {
+    const boleta = await request(app).post("/api/setup")
+      .send({ ...datos, negocio: { ...datos.negocio, documentoVentaDefecto: "boleta" } });
+    expect(boleta.status).toBe(409);
+    expect(boleta.body.error).toMatch(/boleta electrónica por defecto/);
+    // Nada quedó a medias: la instalación sigue pendiente.
+    expect(await prisma.usuario.count()).toBe(0);
+    const factura = await request(app).post("/api/setup")
+      .send({ ...datos, negocio: { ...datos.negocio, documentoVentaDefecto: "factura" } });
+    expect(factura.status).toBe(400);
+    const interno = await request(app).post("/api/setup")
+      .send({ ...datos, negocio: { ...datos.negocio, documentoVentaDefecto: "interno" } });
+    expect(interno.status).toBe(201);
+    expect((await prisma.negocio.findUnique({ where: { id: 1 } })).documentoVentaDefecto).toBe("interno");
+  });
+
   test("si ya hay usuarios, no se puede configurar", async () => {
     await crearUsuario({ rol: "admin" });
     const res = await request(app).post("/api/setup").send(datos);

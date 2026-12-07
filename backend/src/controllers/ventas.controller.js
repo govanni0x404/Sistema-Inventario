@@ -7,11 +7,14 @@ const { bloquearTurnoCompartido } = require("../lib/turnoLock");
 const { buscarTurnoAbierto, verificarDuenoTurno } = require("../lib/turnoAbierto");
 const { fechaDeQuery } = require("../lib/rangoFechas");
 const { filtroFolio } = require("../lib/folioVenta");
-const { aCentavos, MAX_CENTAVOS, montoEnCentavos, proporcionRedondeada, subtotalLineaCentavos } = require("../lib/dinero");
+const { aCentavos, MAX_CENTAVOS, montoEnCentavos, pesosEnteros, proporcionRedondeada, subtotalLineaCentavos } = require("../lib/dinero");
 const { obtenerNegocio, DOCUMENTOS_VENTA } = require("./negocio.controller");
 const { bloquearCotizacion, estadoCotizacion, lineasCotizacion } = require("../lib/cotizaciones");
 const { registrarAuditoria } = require("../lib/auditoria");
 const { saldoCreditoPendienteCentavos } = require("../lib/creditoCliente");
+const {
+  DOCUMENTO_RESUMEN_SELECT, TIPO_POR_DOCUMENTO, emitirDocumentoVenta, emitirNotaCreditoDevolucion, resumenDocumento,
+} = require("../services/dteEmision");
 
 const METODOS_PAGO = require("../lib/metodosPago");
 const cantidadSchema = z.coerce.number().int().positive("La cantidad debe ser mayor a 0").max(2_147_483_647);
@@ -20,6 +23,12 @@ const VENTA_INCLUDE = {
   items: { include: { producto: { select: { id: true, nombre: true, codigoBarras: true } } } },
   turnoCaja: { select: { id: true, caja: { select: { nombre: true } }, tipoTurno: { select: { nombre: true } } } },
   pagos: true,
+  documentoTributario: { select: DOCUMENTO_RESUMEN_SELECT },
+};
+// Detalle de una venta: incluye el timbre (TED) para imprimir el PDF417.
+const VENTA_DETALLE_INCLUDE = {
+  ...VENTA_INCLUDE,
+  documentoTributario: { select: { ...DOCUMENTO_RESUMEN_SELECT, ted: true } },
 };
 
 const ventaSchema = z
@@ -70,9 +79,10 @@ const ventaSchema = z
     path: ["motivoCortesia"],
   });
 
-function serializeVenta({ claveIdempotencia, huellaSolicitud, cobroCreditoItem, ...venta }, importesPorItem) {
+function serializeVenta({ claveIdempotencia, huellaSolicitud, cobroCreditoItem, documentoTributario, ...venta }, importesPorItem) {
   return {
     ...venta,
+    documento: resumenDocumento(documentoTributario, { conTed: true }),
     subtotal: (aCentavos(venta.total) + aCentavos(venta.descuento)) / 100,
     descuento: Number(venta.descuento),
     total: Number(venta.total),
@@ -83,15 +93,16 @@ function serializeVenta({ claveIdempotencia, huellaSolicitud, cobroCreditoItem, 
       precioUnitario: Number(it.precioUnitario),
       descuento: Number(it.descuento),
       subtotal: subtotalLineaCentavos(it) / 100,
-      ...(importesPorItem && { importeCobrado: importesPorItem.get(it.id) / 100 }),
+      ...(importesPorItem && { importeCobrado: importesPorItem.get(it.id) }),
     })),
     devoluciones: venta.devoluciones?.map((d) => (d.items ? serializeDevolucion(d) : { ...d, total: Number(d.total) })),
   };
 }
 
-function serializeDevolucion({ claveIdempotencia, huellaSolicitud, ...d }) {
+function serializeDevolucion({ claveIdempotencia, huellaSolicitud, documentoTributario, ...d }) {
   return {
     ...d,
+    documento: resumenDocumento(documentoTributario, { conTed: true }),
     total: Number(d.total),
     items: d.items.map((it) => ({ ...it, subtotal: Number(it.subtotal) })),
     reembolsos: d.reembolsos?.map(({ metodoPago, monto }) => ({ metodoPago, monto: Number(monto) })),
@@ -102,6 +113,7 @@ const DEVOLUCION_INCLUDE = {
   usuario: { select: { id: true, nombre: true } },
   items: true,
   reembolsos: true,
+  documentoTributario: { select: { ...DOCUMENTO_RESUMEN_SELECT, ted: true } },
 };
 
 const devolucionSchema = z.object({
@@ -134,8 +146,9 @@ function ordenarItems(venta) {
 
 // Distribuye el total cobrado entre líneas. El redondeo del importe acumulado
 // garantiza que la suma de las líneas coincide con el total del ticket.
-function importesDeVenta(venta, items) {
-  const total = venta.esCortesia ? 0 : aCentavos(venta.total);
+// `escala`: 100 reparte en centavos; 1 en pesos enteros (ventas con boleta/factura).
+function importesDeVenta(venta, items, escala = 100) {
+  const total = venta.esCortesia ? 0 : Math.round(Number(venta.total) * escala);
   const subtotales = items.map(subtotalLineaCentavos);
   const sumaSubtotales = subtotales.reduce((suma, importe) => suma + importe, 0);
   const pesos = sumaSubtotales > 0 ? subtotales : items.map((it) => it.cantidad);
@@ -152,10 +165,19 @@ function importesDeVenta(venta, items) {
   return importes;
 }
 
+// Ventas con boleta o factura electrónica: la nota de crédito se emite en pesos enteros, así
+// que el reembolso se calcula en pesos enteros con el mismo reparto (descuentos de línea y
+// descuento de ticket prorrateado). Así el total devuelto coincide con el MntTotal de la NC.
+function escalaDevolucion(venta) {
+  return [33, 39].includes(venta.documentoTributario?.tipoDte) ? 1 : 100;
+}
+
 function calcularDevolucion(venta, cantidades) {
+  const escala = escalaDevolucion(venta);
+  const enUnidades = (monto) => Math.round(Number(monto) * escala);
   const items = ordenarItems(venta);
-  const importes = importesDeVenta(venta, items);
-  let debido = -venta.devoluciones.reduce((suma, dev) => suma + aCentavos(dev.total), 0);
+  const importes = importesDeVenta(venta, items, escala);
+  let debido = -venta.devoluciones.reduce((suma, dev) => suma + enUnidades(dev.total), 0);
   const lineas = [];
 
   for (const item of items) {
@@ -187,9 +209,9 @@ function calcularDevolucion(venta, cantidades) {
     const importe = Math.max(0, debido);
     debido -= importe;
     total += importe;
-    return { ...linea, subtotal: importe / 100 };
+    return { ...linea, subtotal: importe / escala };
   });
-  return { total: total / 100, itemsData };
+  return { total: total / escala, itemsData };
 }
 
 // GET /api/ventas?fecha=YYYY-MM-DD&desde=YYYY-MM-DD&hasta=YYYY-MM-DD&clienteId=&metodoPago=&turnoCajaId=
@@ -245,13 +267,16 @@ async function obtener(req, res) {
   const venta = await prisma.venta.findUnique({
     where: { id: req.params.id },
     include: {
-      ...VENTA_INCLUDE,
+      ...VENTA_DETALLE_INCLUDE,
       cobroCreditoItem: { include: { cobro: true } },
       devoluciones: { include: DEVOLUCION_INCLUDE, orderBy: { fecha: "desc" } },
     },
   });
   if (!venta) throw new HttpError(404, "Venta no encontrada");
-  res.json(serializeVenta(venta, importesDeVenta(venta, ordenarItems(venta))));
+  // Importe cobrado por línea con la misma escala que usan las devoluciones (pesos enteros con DTE).
+  const escala = escalaDevolucion(venta);
+  const importes = new Map([...importesDeVenta(venta, ordenarItems(venta), escala)].map(([id, importe]) => [id, importe / escala]));
+  res.json(serializeVenta(venta, importes));
 }
 
 async function listarCaja(req, res) {
@@ -314,7 +339,7 @@ async function crear(req, res) {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(72100002, hashtext(${claveUsuario}))::text`;
       const existente = await tx.venta.findUnique({
         where: { usuarioId_claveIdempotencia: { usuarioId, claveIdempotencia } },
-        include: VENTA_INCLUDE,
+        include: VENTA_DETALLE_INCLUDE,
       });
       if (existente) {
         if (existente.huellaSolicitud !== huellaSolicitud) {
@@ -331,6 +356,11 @@ async function crear(req, res) {
     }
     await verificarDuenoTurno(turnoAbierto, req.user);
     const configuracion = await obtenerNegocio(tx);
+    // Cortesía: no hay cobro, por lo que nunca emite boleta ni factura (queda como documento interno).
+    if (esCortesia && tipoDocumento && tipoDocumento !== "interno") {
+      throw new HttpError(400, "Las cortesías no emiten boleta ni factura: se registran como documento interno");
+    }
+    const documentoFinal = esCortesia ? "interno" : (tipoDocumento ?? configuracion.documentoVentaDefecto);
     const cotizacion = cotizacionId ? await bloquearCotizacion(tx, cotizacionId) : null;
     const lineasCotizadas = cotizacion ? lineasCotizacion(cotizacion) : null;
     if (cotizacion) {
@@ -351,13 +381,15 @@ async function crear(req, res) {
     }
 
     let limiteCredito;
+    let clienteVenta = null;
     if (esFiado) {
       const [cliente] = await tx.$queryRaw`SELECT "limiteCredito" FROM clientes WHERE id = ${clienteId} FOR NO KEY UPDATE`;
       if (!cliente) throw new HttpError(404, "Cliente no encontrado");
       limiteCredito = aCentavos(cliente.limiteCredito);
-    } else if (clienteId) {
-      const cliente = await tx.cliente.findUnique({ where: { id: clienteId } });
-      if (!cliente) throw new HttpError(404, "Cliente no encontrado");
+    }
+    if (clienteId) {
+      clienteVenta = await tx.cliente.findUnique({ where: { id: clienteId } });
+      if (!clienteVenta) throw new HttpError(404, "Cliente no encontrado");
     }
 
     const precioListaPorProducto = new Map();
@@ -407,7 +439,10 @@ async function crear(req, res) {
     const maximoDescuento = cotizacion ? 100 : configuracion.descuentoMaximoCaja;
     for (const { productoId, cantidad, descuento: descuentoItem, precio } of lineas) {
       const producto = productoPorId.get(productoId);
-      const precioUnitario = precio ?? precioListaPorProducto.get(productoId) ?? aCentavos(producto.precioVenta);
+      // CLP sin centavos: igual que Caja y Cotizaciones, el precio unitario se cobra en pesos
+      // enteros. Sin esto, un precio con decimales (p. ej. 990,50) hacía que el total del
+      // servidor no coincidiera con el que Caja muestra y cobra, y la venta se rechazaba.
+      const precioUnitario = precio ?? pesosEnteros(precioListaPorProducto.get(productoId) ?? aCentavos(producto.precioVenta));
       const bruto = precioUnitario * cantidad;
       if (descuentoItem > bruto) {
         throw new HttpError(400, `El descuento de "${producto.nombre}" no puede superar su subtotal (${bruto / 100})`);
@@ -468,7 +503,7 @@ async function crear(req, res) {
         cotizacionId,
         descuento: descuentoTicket / 100,
         total: total / 100,
-        tipoDocumento: tipoDocumento ?? configuracion.documentoVentaDefecto,
+        tipoDocumento: documentoFinal,
         esCortesia,
         esFiado,
         motivoCortesia: esCortesia ? motivoCortesia.trim() : null,
@@ -501,8 +536,23 @@ async function crear(req, res) {
       });
     }
 
+    // Boleta o factura electrónica: se genera y firma en la misma transacción, así una venta
+    // nunca existe sin su documento y, si la firma falla, se revierte todo (incluido el folio).
+    if (TIPO_POR_DOCUMENTO[documentoFinal]) {
+      const documento = await emitirDocumentoVenta(tx, {
+        tipoDocumento: documentoFinal,
+        venta: ventaCreada,
+        productos: productoPorId,
+        cliente: clienteVenta,
+        descuentoTicketCentavos: descuentoTicket,
+        esFiado,
+        usuario: req.user,
+      });
+      ventaCreada.documentoTributario = documento;
+    }
+
     return ventaCreada;
-  }, { isolationLevel: "ReadCommitted" });
+  }, { isolationLevel: "ReadCommitted", timeout: 20000 });
 
   res.status(201).json(serializeVenta(venta));
 }
@@ -554,6 +604,7 @@ async function procesarDevolucion(req, res, anular) {
         cobroCreditoItem: { include: { cobro: true } },
         turnoCaja: { select: { cajaId: true } },
         devoluciones: { select: { total: true, metodoReembolso: true, reembolsos: true } },
+        documentoTributario: { select: { tipoDte: true } },
       },
     });
     if (!venta) throw new HttpError(404, "Venta no encontrada");
@@ -677,8 +728,21 @@ async function procesarDevolucion(req, res, anular) {
       });
     }
 
+    // Si la venta tiene boleta/factura electrónica, la devolución emite su nota de crédito (61).
+    const completa = venta.devoluciones.length === 0 && venta.items.every((item) =>
+      item.devolucionItems.length === 0 && itemsData.some((d) => d.ventaItemId === item.id && d.cantidad === item.cantidad));
+    const nota = await emitirNotaCreditoDevolucion(tx, {
+      ventaId,
+      devolucion: devolucionCreada,
+      itemsData,
+      completa,
+      motivo,
+      usuario: req.user,
+    });
+    if (nota) devolucionCreada.documentoTributario = nota;
+
     return devolucionCreada;
-  }, { isolationLevel: "ReadCommitted" });
+  }, { isolationLevel: "ReadCommitted", timeout: 20000 });
 
   res.status(201).json(serializeDevolucion(devolucion));
 }

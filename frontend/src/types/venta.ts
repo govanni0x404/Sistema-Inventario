@@ -1,4 +1,5 @@
 import type { DocumentoVenta } from "./negocio";
+import type { DocumentoResumen } from "./dte";
 
 export const ETIQUETAS_PAGO = { efectivo: "Efectivo", tarjeta: "Tarjeta", debito: "Débito", credito: "Crédito", transferencia: "Transferencia" } as const;
 export type MetodoPago = keyof typeof ETIQUETAS_PAGO;
@@ -38,6 +39,8 @@ export interface Devolucion {
   fecha: string;
   usuario?: { id: string; nombre: string } | null;
   items: DevolucionItem[];
+  /** Nota de crédito electrónica (61) emitida por la devolución, si la venta tenía boleta o factura. */
+  documento?: DocumentoResumen | null;
 }
 
 export interface Venta {
@@ -50,6 +53,8 @@ export interface Venta {
   descuento: number;
   total: number;
   tipoDocumento: DocumentoVenta;
+  /** Documento tributario electrónico (boleta/factura); null en comprobantes internos. */
+  documento?: DocumentoResumen | null;
   esCortesia: boolean;
   esFiado?: boolean;
   pagoCredito?: { monto: number; metodoPago: MetodoPago };

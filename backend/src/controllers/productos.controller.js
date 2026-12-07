@@ -215,11 +215,14 @@ async function actualizarProducto(req, res, schema) {
     if (dupBarras) return res.status(409).json({ error: "Ya existe un producto con ese código de barras" });
   }
 
-  const cambiaPrecio =
-    (parsed.data.precioCompra !== undefined && parsed.data.precioCompra !== Number(producto.precioCompra)) ||
-    (parsed.data.precioVenta !== undefined && parsed.data.precioVenta !== Number(producto.precioVenta));
-
   const actualizado = await prisma.$transaction(async (tx) => {
+    // Bloquea la fila y relee los precios dentro de la transacción: con dos ediciones
+    // simultáneas, el historial debe registrar el precio realmente anterior a cada cambio.
+    await bloquearProductos(tx, [producto.id]);
+    const previo = await tx.producto.findUniqueOrThrow({ where: { id: producto.id } });
+    const cambiaPrecio =
+      (parsed.data.precioCompra !== undefined && parsed.data.precioCompra !== Number(previo.precioCompra)) ||
+      (parsed.data.precioVenta !== undefined && parsed.data.precioVenta !== Number(previo.precioVenta));
     const { imagenArchivo: archivo, imagenUrl: enlace, ...datos } = parsed.data;
     const upd = await tx.producto.update({
       where: { id: req.params.id },
@@ -231,9 +234,9 @@ async function actualizarProducto(req, res, schema) {
       await tx.historialPrecio.create({
         data: {
           productoId: producto.id,
-          precioCompraAnterior: producto.precioCompra,
+          precioCompraAnterior: previo.precioCompra,
           precioCompraNuevo: upd.precioCompra,
-          precioVentaAnterior: producto.precioVenta,
+          precioVentaAnterior: previo.precioVenta,
           precioVentaNuevo: upd.precioVenta,
           usuarioId: req.user?.id,
         },

@@ -22,7 +22,16 @@ import { ApiError } from "../api/client";
 import type { Producto } from "../types/producto";
 import type { Cliente } from "../types/cliente";
 import { ETIQUETAS_PAGO, type Venta, type VentaInput } from "../types/venta";
-import { DOCUMENTOS_VENTA, nombreDocumento, type DocumentoVenta } from "../types/negocio";
+import { nombreDocumento, type DocumentoVenta } from "../types/negocio";
+import { dteApi } from "../api/dte";
+import type { Disponibilidad } from "../types/dte";
+import CajaDocumentoSelect, { CajaFacturaAviso } from "../components/CajaDocumento";
+import ClienteDialog from "../components/ClienteDialog";
+import DocumentoDteResumen from "../components/dte/DocumentoDteResumen";
+import ModoPruebaAviso from "../components/dte/ModoPruebaAviso";
+import { CAMPOS_FACTURA, type CampoFactura } from "../types/cliente";
+import { faltantesFactura, listarCamposFactura } from "../lib/clienteFactura";
+import { motivoNoDisponible } from "../lib/disponibilidadDte";
 import type { TurnoCaja } from "../types/turno";
 import type { VentaEnEspera } from "../types/ventaEnEspera";
 import { NOMBRE_LISTA_PUBLICO, nombreListaVisible, type ListaPrecio } from "../types/listaPrecio";
@@ -43,6 +52,7 @@ import CerrarTurnoDialog from "../components/CerrarTurnoDialog";
 import VentasEnEsperaDialog from "../components/VentasEnEsperaDialog";
 import MovimientoCajaDialog from "../components/MovimientoCajaDialog";
 import { folioComprobante, printTicket } from "../lib/printTicket";
+import { abrirVentanaDte, formatoPorDefecto, imprimirDte } from "../lib/printDte";
 import { useNegocio } from "../context/NegocioContext";
 import { useAuth } from "../context/AuthContext";
 import { tieneAcceso } from "../components/nav-data";
@@ -126,6 +136,7 @@ export default function CajaPage() {
   const [turnoError, setTurnoError] = useState<string | null>(null);
   const [mostrarCierre, setMostrarCierre] = useState(false);
   const [comprobante, setComprobante] = useState<{ venta: Venta; vuelto: number } | null>(null);
+  const [imprimiendoDte, setImprimiendoDte] = useState(false);
   const [mostrarCreditos, setMostrarCreditos] = useState(false);
   const [mostrarPreventas, setMostrarPreventas] = useState(false);
   const [panelVentas, setPanelVentas] = useState<"reimprimir" | "anular" | null>(null);
@@ -133,7 +144,11 @@ export default function CajaPage() {
   const [resumenCredito, setResumenCredito] = useState<{ clave: string; disponible?: number; error?: string }>();
   const [abriendoGaveta, setAbriendoGaveta] = useState(false);
   const { negocio } = useNegocio();
-  const tipoDocumento = documento ?? negocio.documentoVentaDefecto ?? "interno";
+  // Las cortesías nunca emiten documento tributario: siempre quedan como comprobante interno.
+  const tipoDocumento: DocumentoVenta = cortesia ? "interno" : documento ?? negocio.documentoVentaDefecto ?? "interno";
+  const [disponibilidad, setDisponibilidad] = useState<Disponibilidad | "error" | null>(null);
+  const consultaDisponibilidad = useRef(0);
+  const [completarCliente, setCompletarCliente] = useState<CampoFactura[] | null>(null);
   const permiteSinStock = modoCotizar || negocio.venderSinStock;
   const agruparProductos = negocio.agruparProductosCaja ?? true;
   const porcentajeMaximo = negocio.descuentoMaximoCaja ?? 70;
@@ -183,10 +198,22 @@ export default function CajaPage() {
     }
   };
 
+  // Boleta/factura disponibles según el emisor y los folios; solo se aplica la consulta más reciente.
+  const cargarDisponibilidad = useCallback(async () => {
+    const consulta = ++consultaDisponibilidad.current;
+    try {
+      const datos = await dteApi.estado();
+      if (consulta === consultaDisponibilidad.current) setDisponibilidad(datos);
+    } catch {
+      if (consulta === consultaDisponibilidad.current) setDisponibilidad("error");
+    }
+  }, []);
+
   useEffect(() => {
     cargarTurno();
     cargar();
-  }, []);
+    void cargarDisponibilidad();
+  }, [cargarDisponibilidad]);
 
   useEffect(() => {
     if (!listaPrecioId) return;
@@ -417,6 +444,10 @@ export default function CajaPage() {
   }, [cotizacionSolicitada, turnoActivo, navigate, resetCompleto]);
 
   const bloqueada = cobrando || Boolean(cotizacionSolicitada);
+  const clienteActual = clientes.find((c) => c.id === clienteId);
+  const faltanFactura = tipoDocumento === "factura" ? faltantesFactura(clienteActual) : [];
+  const facturaIncompleta = tipoDocumento === "factura" && (!clienteId || faltanFactura.length > 0);
+  const puedeGestionarClientes = tieneAcceso(usuario, { seccion: "clientes" });
   const puedeCotizar = !bloqueada && !cotizacion && Boolean(clienteId) && cart.length > 0 &&
     totalEnCentavos > 0 && !listaCargando && !listaError;
 
@@ -553,6 +584,10 @@ export default function CajaPage() {
     } else if (fiado ? !puedeVenderACredito : errorPago) {
       return;
     }
+    if (facturaIncompleta) {
+      toast.error(clienteId ? `Faltan datos del cliente para la factura: ${listarCamposFactura(faltanFactura)}` : "Selecciona un cliente para emitir la factura");
+      return;
+    }
     const pagosVenta = efectivoDirecto ? [...pagos, { metodoPago: "efectivo" as const, monto: saldo, recibido: montoPropuesto }] : pagos;
     const vueltoVenta = efectivoDirecto ? (montoPropuesto - saldo) / 100 : vuelto;
     const data: VentaInput = {
@@ -578,10 +613,13 @@ export default function CajaPage() {
       toast.success(cortesia ? "Cortesía registrada" : fiado ? "Venta a crédito registrada" : "Venta registrada");
       if (fiado) setRecargaCredito((n) => n + 1);
       setComprobante({ venta, vuelto: vueltoVenta });
+      if (venta.documento) void cargarDisponibilidad();
       await cargar();
     } catch (e) {
-      if (e instanceof ApiError && e.status < 500) {
-        toast.error(e.message);
+      // status 0 = sin respuesta (red caída o tiempo agotado): la venta pudo haberse
+      // registrado, así que se conserva el ticket y su clave para reintentar sin duplicar.
+      if (e instanceof ApiError && e.status > 0 && e.status < 500) {
+        avisarErrorDocumento(e);
         if (fiado) setRecargaCredito((n) => n + 1);
         await cargar();
         await cargarTurno();
@@ -593,6 +631,35 @@ export default function CajaPage() {
       setCobrando(false);
     }
   };
+
+  // Errores de la emisión de boleta/factura (la venta no se crea y el folio no se consume).
+  function avisarErrorDocumento(e: ApiError) {
+    const errores = (e.detalles as { fieldErrors?: Record<string, string[]> } | undefined)?.fieldErrors ?? {};
+    const camposCliente = Object.keys(errores).filter((k) => k.startsWith("cliente.")).map((k) => k.slice("cliente.".length))
+      .filter((k): k is CampoFactura => k in CAMPOS_FACTURA);
+    if (e.status === 400 && errores.clienteId) {
+      toast.error("Selecciona un cliente para emitir la factura", { description: e.message });
+      return;
+    }
+    if (e.status === 400 && camposCliente.length) {
+      toast.error("El cliente no tiene los datos necesarios para emitir factura", { description: `Falta: ${listarCamposFactura(camposCliente)}.` });
+      if (clienteActual && puedeGestionarClientes) setCompletarCliente(camposCliente);
+      return;
+    }
+    if (e.status === 409 && tipoDocumento !== "interno") {
+      void cargarDisponibilidad();
+      toast.error(e.message, {
+        description: "La venta no se registró. Elige «Comprobante interno» para vender ahora o pide al administrador revisar la facturación electrónica.",
+        duration: 10000,
+      });
+      return;
+    }
+    if (e.status === 400 && /pesos enteros/i.test(e.message)) {
+      toast.error(e.message, { description: "Los documentos tributarios no admiten centavos: ajusta los descuentos a pesos enteros." });
+      return;
+    }
+    toast.error(e.message);
+  }
 
   async function abrirGaveta() {
     if (!turno || abriendoGaveta) return;
@@ -707,13 +774,8 @@ export default function CajaPage() {
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t bg-secondary/50 px-3 py-2 sm:px-4">
               {!modoCotizar && <div className="flex items-center gap-2.5">
                 <span className="grid size-9 place-items-center rounded-lg bg-primary/10 text-primary" aria-hidden="true"><Receipt size={18} /></span>
-                <div>
-                  <Label htmlFor="caja-documento" className="mb-1 text-xs text-muted-foreground">Documento de venta</Label>
-                  <Select value={tipoDocumento} disabled={cobrando} onValueChange={(valor) => setDocumento(valor as DocumentoVenta)}>
-                    <SelectTrigger id="caja-documento" size="sm" className="w-full bg-card"><SelectValue /></SelectTrigger>
-                    <SelectContent>{Object.entries(DOCUMENTOS_VENTA).map(([id, nombre]) => <SelectItem key={id} value={id}>{nombre}</SelectItem>)}</SelectContent>
-                  </Select>
-                </div>
+                <CajaDocumentoSelect valor={tipoDocumento} cambiar={setDocumento} disponibilidad={disponibilidad} cortesia={cortesia}
+                  deshabilitado={cobrando} reintentar={() => { setDisponibilidad(null); void cargarDisponibilidad(); }} />
               </div>}
               <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
                 <div className="text-right">
@@ -761,8 +823,14 @@ export default function CajaPage() {
             <fieldset disabled={bloqueada} className="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-4 sm:px-5">
               <legend className="sr-only">Pago de la venta</legend>
               {cotizacion ? <p className="rounded-lg border px-3 py-2 text-sm">Cliente · <strong>{cotizacion.clienteNombre}</strong></p> :
-                <CajaCliente clientes={clientes} clienteId={clienteId} seleccionar={setClienteId} puedeGestionar={tieneAcceso(usuario, { seccion: "clientes" })}
+                <CajaCliente clientes={clientes} clienteId={clienteId} seleccionar={setClienteId} puedeGestionar={puedeGestionarClientes}
                   guardado={guardarCliente} />}
+              {tipoDocumento === "factura" && (
+                <CajaFacturaAviso hayCliente={!!clienteActual} faltan={faltanFactura} puedeEditar={puedeGestionarClientes}
+                  completar={() => setCompletarCliente(faltanFactura)} />
+              )}
+              {tipoDocumento !== "interno" && disponibilidad && disponibilidad !== "error" && disponibilidad.modoPrueba
+                && !motivoNoDisponible(tipoDocumento, disponibilidad) && <ModoPruebaAviso compacto />}
 
               <div className="space-y-2">
                 <p id="caja-formas-pago" className="text-sm font-semibold">Forma de pago</p>
@@ -861,7 +929,7 @@ export default function CajaPage() {
               <Button type="button" onClick={cobrar} size="lg"
                 className="brand-gradient h-14 w-full rounded-xl text-lg font-bold text-white shadow-card transition-shadow hover:shadow-card-hover disabled:opacity-55"
                 disabled={cart.length === 0 || bloqueada || listaCargando || listaError || !stockValido ||
-                  (cortesia ? !motivoCortesia.trim() : fiado ? !puedeVenderACredito : !!errorPago)}>
+                  facturaIncompleta || (cortesia ? !motivoCortesia.trim() : fiado ? !puedeVenderACredito : !!errorPago)}>
                 {cobrando ? "Procesando…" : cortesia
                   ? <><Gift size={20} aria-hidden="true" /> Registrar cortesía</>
                   : <><Receipt size={20} aria-hidden="true" /> {fiado ? "Grabar venta a crédito" : "Grabar venta"} <span className="money">{money(total)}</span></>}
@@ -974,7 +1042,11 @@ export default function CajaPage() {
                   </span>
                   <div>
                     <DialogTitle>{comprobante.venta.esCortesia ? "Cortesía registrada" : comprobante.venta.esFiado ? "Venta a crédito registrada" : "Venta registrada"}</DialogTitle>
-                    <DialogDescription>{nombreDocumento(comprobante.venta.tipoDocumento)} N° {folioComprobante(comprobante.venta.id)}</DialogDescription>
+                    <DialogDescription>
+                      {comprobante.venta.documento
+                        ? <>{comprobante.venta.documento.nombreTipo} N° <strong className="font-mono">{comprobante.venta.documento.folio}</strong></>
+                        : <>{nombreDocumento(comprobante.venta.tipoDocumento)} N° {folioComprobante(comprobante.venta.id)}</>}
+                    </DialogDescription>
                   </div>
                 </div>
               </DialogHeader>
@@ -1002,20 +1074,41 @@ export default function CajaPage() {
                   </div>
                 )}
               </dl>
+              {comprobante.venta.documento && <DocumentoDteResumen documento={comprobante.venta.documento} titulo="Documento tributario emitido" imprimir={false} />}
               <DialogFooter>
                 <Button variant="outline" onClick={() => setComprobante(null)}>
                   Nueva venta
                 </Button>
-                <Button onClick={() => {
-                  if (!printTicket(comprobante.venta, negocio)) toast.warning("Permite las ventanas emergentes para imprimir el comprobante.");
-                }}>
-                  <Printer size={15} /> Imprimir comprobante
-                </Button>
+                {comprobante.venta.documento ? (
+                  <Button autoFocus disabled={imprimiendoDte} onClick={() => {
+                    const doc = comprobante.venta.documento;
+                    if (!doc) return;
+                    const formato = formatoPorDefecto(doc.tipoDte);
+                    const ventana = abrirVentanaDte(formato);
+                    setImprimiendoDte(true);
+                    void imprimirDte(doc.id, doc.tipoDte, formato, ventana).finally(() => setImprimiendoDte(false));
+                  }}>
+                    <Printer size={15} /> {imprimiendoDte ? "Preparando…" : `Imprimir ${comprobante.venta.documento.tipo === "factura" ? "factura" : "boleta"}`}
+                  </Button>
+                ) : (
+                  <Button onClick={() => {
+                    if (!printTicket(comprobante.venta, negocio)) toast.warning("Permite las ventanas emergentes para imprimir el comprobante.");
+                  }}>
+                    <Printer size={15} /> Imprimir comprobante
+                  </Button>
+                )}
               </DialogFooter>
             </>
           )}
         </DialogContent>
       </Dialog>
+
+      {completarCliente && clienteActual && (
+        <ClienteDialog cliente={clienteActual} requeridosFactura={completarCliente}
+          motivo={`Para emitir la factura electrónica completa: ${listarCamposFactura(completarCliente)}.`}
+          cerrar={() => setCompletarCliente(null)}
+          guardado={(c) => { guardarCliente(c); setCompletarCliente(null); }} />
+      )}
 
       <VentasEnEsperaDialog open={mostrarEspera} onClose={() => setMostrarEspera(false)} onRecuperar={recuperarEnEspera} />
       {turno && mostrarCreditos && <CajaCreditosDialog clientes={clientes} clienteInicial={clienteId} turnoCajaId={turno.id} cerrar={() => {

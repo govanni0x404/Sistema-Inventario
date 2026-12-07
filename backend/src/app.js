@@ -79,8 +79,10 @@ app.use("/api/consultas", auth, consultasRoutes);
 app.use("/api/bodegas", auth, bodegasRoutes);
 app.use("/api/compras", auth, require("./routes/compras.routes"));
 app.use("/api/planificacion", auth, require("./routes/planificacion.routes"));
+app.use("/api/reportes", auth, require("./routes/reportes.routes"));
 app.use("/api/auditoria", auth, requireAdmin, auditoriaRoutes);
 app.use("/api/negocio", auth, negocioRoutes);
+app.use("/api/dte", auth, require("./routes/dte.routes"));
 
 function notFound(req, res) {
   res.status(404).json({ error: "Ruta no encontrada" });

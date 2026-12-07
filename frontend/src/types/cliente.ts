@@ -6,6 +6,11 @@ export interface Cliente {
   telefono: string | null;
   email: string | null;
   direccion: string | null;
+  rut?: string | null;
+  razonSocial?: string | null;
+  giro?: string | null;
+  comuna?: string | null;
+  ciudad?: string | null;
   limiteCredito: number;
   creadoEn: string;
 }
@@ -25,5 +30,20 @@ export type ClienteInput = {
   telefono?: string | null;
   email?: string | null;
   direccion?: string | null;
+  rut?: string | null;
+  razonSocial?: string | null;
+  giro?: string | null;
+  comuna?: string | null;
+  ciudad?: string | null;
   limiteCredito?: number;
 };
+
+/** Campos del cliente que exige la factura electrónica (clave = sufijo de "cliente.*" en los errores del backend). */
+export const CAMPOS_FACTURA = {
+  rut: "RUT",
+  razonSocial: "Razón social",
+  giro: "Giro",
+  direccion: "Dirección",
+  comuna: "Comuna",
+} as const;
+export type CampoFactura = keyof typeof CAMPOS_FACTURA;

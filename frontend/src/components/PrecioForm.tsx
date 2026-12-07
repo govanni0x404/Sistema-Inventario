@@ -46,7 +46,9 @@ export default function PrecioForm({
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-    onSave({ precioCompra: Number(precioCompra) || 0, precioVenta: Number(precioVenta) || 0 });
+    // Un texto mal formado ("1.2.3") ya no se guarda como precio $0: llega como NaN (null en
+    // JSON) y el servidor responde con el error del campo. Solo el costo vacío cuenta como 0.
+    onSave({ precioCompra: precioCompra.trim() === "" ? 0 : Number(precioCompra), precioVenta: Number(precioVenta) });
   };
 
   const err = (key: string) => fieldErrors?.[key]?.[0];

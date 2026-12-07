@@ -217,6 +217,12 @@ model Cliente {
   telefono       String?
   email          String?
   direccion      String?
+  // Datos tributarios del receptor (obligatorios para emitirle factura electrónica).
+  rut            String?
+  razonSocial    String?
+  giro           String?
+  comuna         String?
+  ciudad         String?
   limiteCredito  Decimal @default(0) @db.Decimal(10, 2)
   creadoEn       DateTime        @default(now())
   ventas         Venta[]
@@ -451,6 +457,7 @@ model Venta {
   huellaSolicitud   String?
   cotizacionId String?         @unique
   cotizacion   Cotizacion?     @relation(fields: [cotizacionId], references: [id], onDelete: Restrict)
+  documentoTributario DocumentoTributario?
 
   @@unique([usuarioId, claveIdempotencia])
   @@index([clienteId])
@@ -609,6 +616,7 @@ model Devolucion {
   // Opcionales: si el cliente envía una clave, un reintento devuelve la misma devolución.
   claveIdempotencia String?
   huellaSolicitud   String?
+  documentoTributario DocumentoTributario?
 
   @@unique([usuarioId, claveIdempotencia])
   @@index([ventaId])
@@ -744,4 +752,141 @@ model Negocio {
   actualizadoEn DateTime @updatedAt
 
   @@map("negocio")
+}
+
+// ---------------------------------------------------------------------------------------
+// Facturación electrónica (SII). Ver src/lib/dte/README.md y API-INTEGRACION.md.
+// ---------------------------------------------------------------------------------------
+
+// Emisor de documentos tributarios electrónicos. Una sola fila (id = 1), igual que Negocio.
+// El certificado (.pfx) y su contraseña se guardan cifrados con AES-256-GCM (lib/cifrado.js)
+// y NUNCA se devuelven por la API.
+model EmisorDte {
+  id                       Int       @id @default(1)
+  rut                      String
+  razonSocial              String
+  giro                     String
+  actecos                  Int[]
+  direccion                String
+  comuna                   String
+  ciudad                   String?
+  codigoSucursal           Int?
+  fechaResolucion          DateTime? @db.Date
+  numeroResolucion         Int       @default(0)
+  ambiente                 String    @default("certificacion") // "certificacion" | "produccion"
+  rutEnvia                 String?
+  certificado              Bytes?
+  certificadoPassword      Bytes?
+  certificadoTitular       String?
+  certificadoRut           String?
+  certificadoValidoHasta   DateTime?
+  certificadoHuella        String?
+  // Material de prueba (modo prueba): certificado autofirmado, separado del real.
+  certificadoPrueba         Bytes?
+  certificadoPruebaPassword Bytes?
+  modoPrueba               Boolean   @default(false)
+  habilitado               Boolean   @default(false)
+  actualizadoEn            DateTime  @updatedAt
+
+  @@map("emisor_dte")
+}
+
+// Código de Autorización de Folios. ambiente: "certificacion" | "produccion" | "prueba"
+// (los CAF de prueba los genera el modo prueba y nunca sirven ante el SII).
+model Caf {
+  id                String    @id @default(uuid())
+  tipoDte           Int
+  folioDesde        Int
+  folioHasta        Int
+  siguienteFolio    Int
+  xml               String
+  fechaAutorizacion DateTime  @db.Date
+  venceEn           DateTime? @db.Date
+  ambiente          String
+  esPrueba          Boolean   @default(false)
+  activo            Boolean   @default(true)
+  creadoPor         String?
+  creadoEn          DateTime  @default(now())
+  documentos        DocumentoTributario[]
+
+  @@unique([tipoDte, folioDesde, ambiente])
+  @@index([tipoDte, ambiente, activo])
+  @@map("cafs")
+}
+
+// Documento emitido (33, 39, 52, 56, 61). xml = DTE firmado (sin declaración).
+// estado: "generado" | "enviado" | "aceptado" | "reparos" | "rechazado" | "error" | "prueba" | "reemplazado".
+model DocumentoTributario {
+  id                    String    @id @default(uuid())
+  tipoDte               Int
+  folio                 Int
+  ambiente              String
+  esPrueba              Boolean   @default(false)
+  fechaEmision          DateTime  @db.Date
+  ventaId               String?   @unique
+  venta                 Venta?    @relation(fields: [ventaId], references: [id], onDelete: Restrict)
+  devolucionId          String?   @unique
+  devolucion            Devolucion? @relation(fields: [devolucionId], references: [id], onDelete: Restrict)
+  documentoReferenciaId String?
+  documentoReferencia   DocumentoTributario?  @relation("ReferenciasDte", fields: [documentoReferenciaId], references: [id], onDelete: Restrict)
+  documentosQueReferencian DocumentoTributario[] @relation("ReferenciasDte")
+  // Reemisión: el documento nuevo apunta al rechazado/con error que reemplaza (estado "reemplazado").
+  reemplazaAId          String?   @unique
+  reemplazaA            DocumentoTributario?  @relation("ReemisionDte", fields: [reemplazaAId], references: [id], onDelete: Restrict)
+  reemplazadoPor        DocumentoTributario?  @relation("ReemisionDte")
+  cafId                 String?
+  caf                   Caf?      @relation(fields: [cafId], references: [id], onDelete: SetNull)
+  receptorRut           String
+  receptorRazonSocial   String
+  receptorGiro          String?
+  receptorDireccion     String?
+  receptorComuna        String?
+  receptorCiudad        String?
+  montoNeto             Int       @default(0)
+  montoExento           Int       @default(0)
+  iva                   Int       @default(0)
+  montoTotal            Int       @default(0)
+  // Detalle para impresión y para notas de crédito: líneas, descuentos globales, referencias, traslado.
+  detalle               Json
+  referencias           Json?
+  traslado              Json?
+  xml                   String
+  ted                   String
+  estado                String    @default("generado")
+  envioId               String?
+  envio                 EnvioSii? @relation(fields: [envioId], references: [id], onDelete: SetNull)
+  glosaSii              String?
+  intentos              Int       @default(0)
+  emitidoPorId          String?
+  emitidoPor            String?
+  creadoEn              DateTime  @default(now())
+  actualizadoEn         DateTime  @updatedAt
+
+  @@unique([tipoDte, folio, ambiente])
+  @@index([estado, esPrueba])
+  @@index([fechaEmision])
+  @@index([envioId])
+  @@index([documentoReferenciaId])
+  @@map("documentos_tributarios")
+}
+
+// Sobre enviado al SII (EnvioDTE o EnvioBOLETA) y su seguimiento.
+// estado: "enviado" | "recibido" | "pendiente" | "aceptado" | "reparos" | "rechazado" | "error".
+model EnvioSii {
+  id                String    @id @default(uuid())
+  tipo              String    // "dte" | "boleta"
+  ambiente          String
+  trackId           String?
+  estado            String    @default("enviado")
+  xml               String
+  respuestaRaw      String?
+  glosa             String?
+  intentosConsulta  Int       @default(0)
+  proximaConsulta   DateTime?
+  documentos        DocumentoTributario[]
+  creadoEn          DateTime  @default(now())
+  actualizadoEn     DateTime  @updatedAt
+
+  @@index([estado])
+  @@map("envios_sii")
 }

@@ -13,6 +13,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { aCentavos, money } from "../lib/format";
 import { printNotaCredito } from "../lib/printTicket";
 import { useNegocio } from "../context/NegocioContext";
+import DocumentoDteResumen from "./dte/DocumentoDteResumen";
+import { imprimirDte } from "../lib/printDte";
 
 function pagadoEnCentavos(venta: Venta, it: Venta["items"][number]) {
   if (venta.esCortesia) return 0;
@@ -102,19 +104,29 @@ export default function DevolucionDialog({
         metodoReembolso: pideMetodoReembolso ? (metodoReembolso as MetodoPago) : undefined,
         items: seleccion,
       });
-      toast.success("Nota de crédito interna emitida", {
-        description: devolucion.total > 0
-          ? (venta.esFiado && !devolucion.metodoReembolso ? `Deuda reducida en ${money(devolucion.total)}` : `Reembolso de ${money(devolucion.total)}`)
-          : "Devolución sin reembolso",
-        action: {
-          label: "Imprimir",
-          onClick: () => {
-            if (!printNotaCredito(venta, devolucion, negocio)) {
-              toast.error("Permite las ventanas emergentes para imprimir la nota.");
-            }
+      const descripcion = devolucion.total > 0
+        ? (venta.esFiado && !devolucion.metodoReembolso ? `Deuda reducida en ${money(devolucion.total)}` : `Reembolso de ${money(devolucion.total)}`)
+        : "Devolución sin reembolso";
+      const nota = devolucion.documento;
+      if (nota) {
+        toast.success(`${nota.nombreTipo} N° ${nota.folio} emitida${nota.esPrueba ? " (prueba, sin validez tributaria)" : ""}`, {
+          description: descripcion,
+          duration: 12000,
+          action: { label: "Imprimir", onClick: () => { void imprimirDte(nota.id, nota.tipoDte); } },
+        });
+      } else {
+        toast.success("Nota de crédito interna emitida", {
+          description: descripcion,
+          action: {
+            label: "Imprimir",
+            onClick: () => {
+              if (!printNotaCredito(venta, devolucion, negocio)) {
+                toast.error("Permite las ventanas emergentes para imprimir la nota.");
+              }
+            },
           },
-        },
-      });
+        });
+      }
       onDevuelto({ ...venta, devoluciones: [devolucion, ...(venta.devoluciones ?? [])] });
       onClose();
     } catch (e) {
@@ -128,9 +140,18 @@ export default function DevolucionDialog({
     <Dialog open onOpenChange={(o) => !o && !submitting && onClose()}>
       <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Emitir nota de crédito interna</DialogTitle>
+          <DialogTitle>{venta.documento ? "Emitir nota de crédito electrónica" : "Emitir nota de crédito interna"}</DialogTitle>
           <DialogDescription>Indica cuántas unidades se devuelven. El sistema las sumará al stock y registrará el reembolso si corresponde.</DialogDescription>
         </DialogHeader>
+        {venta.documento && (
+          <div className="space-y-1.5">
+            <DocumentoDteResumen documento={venta.documento} titulo="Documento original" imprimir={false} />
+            <p className="text-xs text-muted-foreground">
+              Se emitirá una <strong>nota de crédito electrónica</strong> que referencia este documento: anula el documento si devuelves
+              todo lo pendiente, o corrige montos si la devolución es parcial.
+            </p>
+          </div>
+        )}
 
         {items.length === 0 ? (
           <div className="font-body text-sm text-center py-6 text-muted-foreground">

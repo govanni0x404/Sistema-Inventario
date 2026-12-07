@@ -11,6 +11,9 @@ import { folioComprobante, folioNotaCredito, printNotaCredito, printTicket } fro
 import { useNegocio } from "../context/NegocioContext";
 import DevolucionDialog from "./DevolucionDialog";
 import { LOCALE, money } from "../lib/format";
+import DocumentoDteResumen from "./dte/DocumentoDteResumen";
+import ImprimirDteButton from "./dte/ImprimirDteButton";
+import { EstadoDteBadge, PruebaBadge } from "./dte/EstadoDteBadge";
 
 
 function cantidadDevuelta(venta: Venta, ventaItemId: string) {
@@ -104,7 +107,7 @@ function DetalleVenta({
                   <Receipt size={17} />
                 </span>
                 <div className="flex-1 min-w-0">
-                  <DialogTitle>Comprobante {folioComprobante(venta.id)}</DialogTitle>
+                  <DialogTitle>{venta.documento ? `${venta.documento.nombreTipo} N° ${venta.documento.folio}` : `Comprobante ${folioComprobante(venta.id)}`}</DialogTitle>
                   <DialogDescription>
                     {new Date(venta.fecha).toLocaleString(LOCALE, { dateStyle: "medium", timeStyle: "short" })}
                   </DialogDescription>
@@ -125,13 +128,17 @@ function DetalleVenta({
                     <Undo2 size={14} /> {cargandoDetalle ? "Cargando…" : "Emitir nota de crédito"}
                   </Button>
                 )}
-                <Button variant="outline" size="sm" className="shrink-0" onClick={() => {
-                  if (!printTicket(venta, negocio)) toast.error("Permite las ventanas emergentes para reimprimir el comprobante.");
-                }}>
-                  <Printer size={14} /> Reimprimir
-                </Button>
+                {venta.documento ? <ImprimirDteButton documentoId={venta.documento.id} tipoDte={venta.documento.tipoDte} label="Reimprimir" className="inline-flex shrink-0" /> : (
+                  <Button variant="outline" size="sm" className="shrink-0" onClick={() => {
+                    if (!printTicket(venta, negocio)) toast.error("Permite las ventanas emergentes para reimprimir el comprobante.");
+                  }}>
+                    <Printer size={14} /> Reimprimir
+                  </Button>
+                )}
               </div>
             </DialogHeader>
+
+            {venta.documento && <DocumentoDteResumen documento={venta.documento} titulo={`Documento tributario · comprobante interno ${folioComprobante(venta.id)}`} imprimir={false} />}
 
             <div className="flex flex-wrap gap-x-8 gap-y-3 p-4 rounded-xl bg-muted">
               <div>
@@ -214,12 +221,18 @@ function DetalleVenta({
 
             {hayDevoluciones && (
               <div>
-                <h3 className="mb-2 font-body text-sm font-semibold text-foreground">Notas de crédito internas</h3>
+                <h3 className="mb-2 font-body text-sm font-semibold text-foreground">{devoluciones.some((d) => d.documento) ? "Notas de crédito" : "Notas de crédito internas"}</h3>
                 <div className="rounded-xl border border-border divide-y divide-border overflow-hidden">
                   {devoluciones.map((d) => (
                     <div key={d.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
                       <div className="min-w-0 flex-1 basis-56">
-                        <p className="font-mono text-xs font-semibold text-foreground [overflow-wrap:anywhere]">{folioNotaCredito(d.id)}</p>
+                        {d.documento ? (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="text-xs font-semibold text-foreground">{d.documento.nombreTipo} <span className="font-mono">N° {d.documento.folio}</span></p>
+                            <EstadoDteBadge estado={d.documento.estado} glosa={d.documento.glosaSii} />
+                            {d.documento.esPrueba && <PruebaBadge corto />}
+                          </div>
+                        ) : <p className="font-mono text-xs font-semibold text-foreground [overflow-wrap:anywhere]">{folioNotaCredito(d.id)}</p>}
                         <div className="mt-1 font-body text-xs text-muted-foreground">
                           {new Date(d.fecha).toLocaleString(LOCALE, { dateStyle: "medium", timeStyle: "short" })}
                           {d.usuario?.nombre && <span> · {d.usuario.nombre}</span>}
@@ -233,11 +246,13 @@ function DetalleVenta({
                             ? d.reembolsos.map((pago) => `${ETIQUETAS_PAGO[pago.metodoPago]} ${money(pago.monto)}`).join(" · ")
                             : d.total === 0 ? "Sin reembolso" : d.metodoReembolso ?? (venta.esFiado ? "Descontado de la deuda" : "Reembolso")}</div>
                         </div>
-                        <Button variant="outline" size="sm" aria-label={`Imprimir nota ${folioNotaCredito(d.id)}`} onClick={() => {
-                          if (!printNotaCredito(venta, d, negocio)) toast.error("Permite las ventanas emergentes para imprimir la nota.");
-                        }}>
-                          <Printer size={14} /> Imprimir
-                        </Button>
+                        {d.documento ? <ImprimirDteButton documentoId={d.documento.id} tipoDte={d.documento.tipoDte} /> : (
+                          <Button variant="outline" size="sm" aria-label={`Imprimir nota ${folioNotaCredito(d.id)}`} onClick={() => {
+                            if (!printNotaCredito(venta, d, negocio)) toast.error("Permite las ventanas emergentes para imprimir la nota.");
+                          }}>
+                            <Printer size={14} /> Imprimir
+                          </Button>
+                        )}
                       </div>
                     </div>
                   ))}

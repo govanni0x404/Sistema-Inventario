@@ -6,7 +6,10 @@ import { negocioApi } from "../api/negocio";
 import { ApiError } from "../api/client";
 import { useNegocio } from "../context/NegocioContext";
 import { formatearRut, rutValido } from "../lib/rut";
-import { DOCUMENTOS_VENTA, type DocumentoVenta, type Negocio } from "../types/negocio";
+import { DOCUMENTOS_VENTA, type DocumentoVentaDefecto, type Negocio } from "../types/negocio";
+import { dteApi } from "../api/dte";
+import type { Disponibilidad } from "../types/dte";
+import { Link } from "react-router-dom";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
@@ -51,6 +54,19 @@ export default function NegocioPage() {
   const [maximo, setMaximo] = useState(String(negocio.descuentoMaximoCaja));
   const [errores, setErrores] = useState<Record<string, string[]> | undefined>();
   const [guardando, setGuardando] = useState(false);
+  const [disponibilidad, setDisponibilidad] = useState<Disponibilidad | "error" | null>(null);
+
+  useEffect(() => {
+    let vigente = true;
+    dteApi.estado()
+      .then((d) => { if (vigente) setDisponibilidad(d); })
+      .catch(() => { if (vigente) setDisponibilidad("error"); });
+    return () => { vigente = false; };
+  }, []);
+  const boleta = disponibilidad && disponibilidad !== "error" ? disponibilidad.boleta : null;
+  const motivoBoleta = disponibilidad === null ? "Consultando la facturación electrónica…"
+    : disponibilidad === "error" ? "No se pudo consultar la facturación electrónica"
+    : boleta?.disponible ? null : boleta?.motivo ?? "La boleta electrónica no está disponible";
 
   useEffect(() => {
     setForm(aForm(negocio));
@@ -97,8 +113,8 @@ export default function NegocioPage() {
           <Store size={17} />
         </span>
         <p className="font-body text-sm text-foreground/80">
-          Estos datos aparecen en el comprobante de venta que se imprime en Caja. El comprobante es interno: la boleta
-          la entrega tu máquina de pago (Mercado Pago, Getnet, etc.).
+          Estos datos aparecen en el comprobante interno que se imprime en Caja. Las boletas y facturas electrónicas usan
+          los datos del emisor de <Link to="/facturacion/configuracion" className="font-medium text-primary underline-offset-4 hover:underline">Configuración de facturación</Link>.
         </p>
       </div>
 
@@ -155,10 +171,20 @@ export default function NegocioPage() {
           <div className="space-y-4 border-t bg-muted/30 p-4 sm:p-5">
             <div className="space-y-2">
               <Label htmlFor="documento-venta-defecto">Documento de venta por defecto</Label>
-              <Select value={documento} onValueChange={(valor) => setDocumento(valor as DocumentoVenta)}>
-                <SelectTrigger id="documento-venta-defecto" className="w-full"><SelectValue /></SelectTrigger>
-                <SelectContent>{Object.entries(DOCUMENTOS_VENTA).map(([id, nombre]) => <SelectItem key={id} value={id}>{nombre}</SelectItem>)}</SelectContent>
+              <Select value={documento} onValueChange={(valor) => setDocumento(valor as DocumentoVentaDefecto)}>
+                <SelectTrigger id="documento-venta-defecto" className="w-full" aria-describedby="documento-venta-ayuda"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="interno">{DOCUMENTOS_VENTA.interno}</SelectItem>
+                  <SelectItem value="boleta" disabled={!!motivoBoleta && documento !== "boleta"}>
+                    {DOCUMENTOS_VENTA.boleta}{disponibilidad !== "error" && disponibilidad?.modoPrueba ? " (modo prueba)" : ""}
+                  </SelectItem>
+                </SelectContent>
               </Select>
+              <p id="documento-venta-ayuda" className={motivoBoleta && documento === "boleta" ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
+                {motivoBoleta
+                  ? <>Boleta electrónica no disponible: {motivoBoleta}.</>
+                  : "La factura no puede quedar por defecto: se elige en Caja para cada venta con un cliente con datos tributarios."}
+              </p>
             </div>
             <div className="space-y-2">
               <Label htmlFor="descuento-maximo-caja" className="flex items-center gap-1.5"><Percent size={14} aria-hidden="true" className="text-primary" /> Descuento máximo en caja (%)</Label>
